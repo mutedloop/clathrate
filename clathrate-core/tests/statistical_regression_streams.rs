@@ -19,7 +19,7 @@
 //!   `CLATHRATE_S6_ALLOW_EPIPE=1` is explicitly set on a FIFO sink.
 
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{self, BufWriter, ErrorKind, Write};
 
 use clathrate_core::{Sha3_512, Xdrbg256, Xdrbg512};
@@ -639,32 +639,38 @@ fn s6_reproducible_stream_emitter() {
             assert!(!fifo_path.is_empty(), "empty CLATHRATE_S6_OUT_FIFO");
             #[cfg(unix)]
             {
+                use std::fs::OpenOptions;
                 use std::os::unix::fs::FileTypeExt;
-                let meta = fs::symlink_metadata(&fifo_path)
+                let meta = std::fs::symlink_metadata(&fifo_path)
                     .unwrap_or_else(|e| panic!("failed to stat FIFO {:?}: {e}", fifo_path));
                 assert!(
                     meta.file_type().is_fifo(),
                     "CLATHRATE_S6_OUT_FIFO {:?} must be a named pipe (FIFO)",
                     fifo_path
                 );
+                let fifo = OpenOptions::new()
+                    .write(true)
+                    .open(&fifo_path)
+                    .unwrap_or_else(|e| panic!("failed to open FIFO {:?}: {e}", fifo_path));
+                let mut writer = BufWriter::with_capacity(256 * 1024, fifo);
+                let written = emit_stream_to_writer(
+                    protocol,
+                    variant,
+                    mode,
+                    &rep,
+                    bytes,
+                    allow_epipe,
+                    &mut writer,
+                )
+                .expect("stream S6 bytes to FIFO");
+                if !allow_epipe {
+                    assert_eq!(written, bytes, "incomplete S6 FIFO emission");
+                }
             }
-            let fifo = OpenOptions::new()
-                .write(true)
-                .open(&fifo_path)
-                .unwrap_or_else(|e| panic!("failed to open FIFO {:?}: {e}", fifo_path));
-            let mut writer = BufWriter::with_capacity(256 * 1024, fifo);
-            let written = emit_stream_to_writer(
-                protocol,
-                variant,
-                mode,
-                &rep,
-                bytes,
-                allow_epipe,
-                &mut writer,
-            )
-            .expect("stream S6 bytes to FIFO");
-            if !allow_epipe {
-                assert_eq!(written, bytes, "incomplete S6 FIFO emission");
+            #[cfg(not(unix))]
+            {
+                let _ = allow_epipe;
+                panic!("CLATHRATE_S6_OUT_FIFO named pipes are only supported on Unix");
             }
         }
         _ => panic!(

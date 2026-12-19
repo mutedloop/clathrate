@@ -1183,16 +1183,26 @@ print(json.dumps({
 }))
 "#;
 
-    let output = Command::new("python3")
-        .args(["-c", py_script])
-        .output()
-        .unwrap_or_else(|e| {
+    let run_py = |bin: &str| Command::new(bin).args(["-c", py_script]).output();
+    let output = match run_py("python3") {
+        Ok(out) if out.status.success() => out,
+        #[cfg(windows)]
+        _ => run_py("python").unwrap_or_else(|e| {
             panic!(
-                "failed to invoke `python3` for external OpenSSL differential conformance \
-                 (install python3 with OpenSSL _hashlib or set CLATHRATE_SKIP_EXTERNAL_OPENSSL=1 \
+                "failed to invoke `python3` or `python` for external OpenSSL differential conformance \
+                 (install Python 3 with OpenSSL _hashlib or set CLATHRATE_SKIP_EXTERNAL_OPENSSL=1 \
                  for an explicit offline skip): {e}"
             )
-        });
+        }),
+        #[cfg(not(windows))]
+        Ok(out) => out,
+        #[cfg(not(windows))]
+        Err(e) => panic!(
+            "failed to invoke `python3` for external OpenSSL differential conformance \
+             (install python3 with OpenSSL _hashlib or set CLATHRATE_SKIP_EXTERNAL_OPENSSL=1 \
+             for an explicit offline skip): {e}"
+        ),
+    };
     assert!(
         output.status.success(),
         "python3 OpenSSL differential harness failed (status {:?}): {}",

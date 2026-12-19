@@ -1014,15 +1014,24 @@ payload = {
 print(json.dumps(payload, separators=(",", ":")))
 "#;
 
-    let output = Command::new("python3")
-        .args(["-c", py_script])
-        .output()
-        .unwrap_or_else(|e| {
+    let run_py = |bin: &str| Command::new(bin).args(["-c", py_script]).output();
+    let output = match run_py("python3") {
+        Ok(out) if out.status.success() => out,
+        #[cfg(windows)]
+        _ => run_py("python").unwrap_or_else(|e| {
             panic!(
-                "failed to invoke `python3` for external arbitrary-precision SP 800-90B verification \
-                 (install python3 or set CLATHRATE_SKIP_EXTERNAL_PYTHON_MATH=1 for an explicit offline skip): {e}"
+                "failed to invoke `python3` or `python` for external arbitrary-precision SP 800-90B verification \
+                 (install Python 3 or set CLATHRATE_SKIP_EXTERNAL_PYTHON_MATH=1 for an explicit offline skip): {e}"
             )
-        });
+        }),
+        #[cfg(not(windows))]
+        Ok(out) => out,
+        #[cfg(not(windows))]
+        Err(e) => panic!(
+            "failed to invoke `python3` for external arbitrary-precision SP 800-90B verification \
+             (install python3 or set CLATHRATE_SKIP_EXTERNAL_PYTHON_MATH=1 for an explicit offline skip): {e}"
+        ),
+    };
     assert!(
         output.status.success(),
         "python3 arbitrary-precision health cutoff oracle failed (status {:?}): {}",

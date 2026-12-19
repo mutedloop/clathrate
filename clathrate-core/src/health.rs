@@ -1202,10 +1202,7 @@ mod tests {
             std::eprintln!("EXPLICITLY SKIPPED production_q38_against_decimal");
             return;
         }
-        let output = std::process::Command::new("python3")
-            .args([
-                "-c",
-                r#"
+        let py_script = r#"
 from decimal import Decimal as D, getcontext
 getcontext().prec = 160
 fractions = [D(2) ** (-D(r) / 1000) for r in range(1000)]
@@ -1218,10 +1215,21 @@ for h in range(1, 24001):
     print(nearest)
 if peak[0] >= D("0.5") or f"{peak[0]:.8f}" != "0.49998824" or peak[1] != 18377:
     raise RuntimeError(f"unexpected rounding peak: {peak}")
-"#,
-            ])
-            .output()
-            .expect("python3 required for Q38 verification");
+"#;
+        let run_py = |bin: &str| {
+            std::process::Command::new(bin)
+                .args(["-c", py_script])
+                .output()
+        };
+        let output = match run_py("python3") {
+            Ok(out) if out.status.success() => out,
+            #[cfg(windows)]
+            _ => run_py("python").expect("python3 or python required for Q38 verification"),
+            #[cfg(not(windows))]
+            Ok(out) => out,
+            #[cfg(not(windows))]
+            Err(e) => panic!("python3 required for Q38 verification: {e}"),
+        };
         assert!(
             output.status.success(),
             "{}",

@@ -154,11 +154,14 @@ PUBLIC_REVISIONS = {
     "clathrate-core/README.md", "clathrate-ffi/README.md", "clathrate-sys/README.md",
     "docs/ASSURANCE_ROADMAP.md", "docs/PROOFS_AND_MATH.md", "tools/s8_audit_verifier.py",
 }
-# Exact reviewed revisions, not a blanket exception for files containing Rustdoc.
+# Exact reviewed revisions (doc clarifications & Windows CI test portability), not a blanket exception.
 DOCUMENTED_SOURCE_PINS = {
     "clathrate-core/Cargo.toml": "f09f4226405af42733c9d0155d3d80ae277793ef9f3e7caddd9731f6c5c6a6a5",
-    "clathrate-core/src/health.rs": "1f9909ac088bad6a7af8f5fce2e1bfb43ddee0c048dfb363481aff8e51bbecac",
+    "clathrate-core/src/health.rs": "693019e793b0dee11323a702bdf77cf5e4fe4b057d105951acb0159a4e6be26e",
     "clathrate-core/src/lib.rs": "f40eee5cf2bc2a219fdffeacc0e2a525cec099f6e91cf1465487e702658a8e4b",
+    "clathrate-core/tests/cryptographic_conformance.rs": "131d3afb87193a16e13b8601f8a55ffa785e4546530f88910fe3fcae81a078d8",
+    "clathrate-core/tests/math_verification.rs": "1e5333a3489a14ea95e5d09c44fae90265ee91c16fd0827d2c82d8a793f6a244",
+    "clathrate-core/tests/statistical_regression_streams.rs": "e78498db2dd1396e8d434d761e0d7b43aac8841ca5e20c99116fe1e95a48ef51",
     "clathrate-ffi/include/clathrate.h": "6b65104d1215e1da9c7bd2fc020d93a3c638bba6240093105e250cd3c5fa9193",
     "clathrate-sys/Cargo.toml": "c861e64ec25faaa92cf7a79b5c4b3c0d60b002e469caf02d02cb73dd306a4d5a",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
