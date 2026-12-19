@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Hardened repository maintenance (`S9`): decoupled `.github/` workflow updates
+  from `docs/assurance/current.sha256` for Dependabot compatibility, pinned
+  GitHub Actions to commit SHAs, added a dedicated `Rust 1.87.0` MSRV CI job,
+  tightened Windows Python fallback error propagation, and enforced
+  `publish = false` crate-packaging checks.
 - Verified GitHub Actions CI across Linux (including AddressSanitizer and
   Valgrind Timecop), macOS, Windows MSVC (`58` native tests), bare-metal
   `no_std` and WASM targets; added repository templates and Dependabot config.

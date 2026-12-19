@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+publish = false
 readme = "README.md"
 description = "Experimental no_std XDRBG core with source health tests and SHA3-512 conditioning"
 

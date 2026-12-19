@@ -2,9 +2,11 @@
 
 [Documentation](README.md) / Reference
 
-Use stable Rust 1.87 or later. The [workspace manifest](../Cargo.toml)
-specifies edition 2024. Use a checkout and local path dependencies as in the
-[quick start](../README.md#rust); no registry publication is assumed.
+Use stable Rust 1.87 or later (verified in CI under `rustc 1.87.0` and current
+stable). The [workspace manifest](../Cargo.toml) specifies edition 2024 and sets
+`publish = false` across all three crates while experimental. Use a checkout and
+local path dependencies as in the [quick start](../README.md#rust); no registry
+publication is assumed.
 
 ## Build from the workspace root
 
