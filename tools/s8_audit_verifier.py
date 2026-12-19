@@ -260,7 +260,12 @@ def _verify_public_inventory(repo_root: Path, snapshot: str, *, refresh: bool = 
         if name == PUBLIC_MANIFEST:
             continue
         if name not in original and not name.endswith(".md") and name not in {
-            S8_MANIFEST, "tools/check_examples.sh", "NOTICE",
+            S8_MANIFEST,
+            "tools/check_examples.sh",
+            "NOTICE",
+            ".github/dependabot.yml",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
+            ".github/ISSUE_TEMPLATE/config.yml",
         }:
             raise RuntimeError(f"unexpected non-documentation file: {name}")
         data = (repo_root / name).read_bytes()

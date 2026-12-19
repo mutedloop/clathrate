@@ -1,5 +1,9 @@
 # Clathrate
 
+[![CI](https://github.com/mutedloop/clathrate/actions/workflows/ci.yml/badge.svg)](https://github.com/mutedloop/clathrate/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Status: Experimental](https://img.shields.io/badge/status-experimental-orange.svg)](docs/security.md)
+
 Clathrate is a Rust library for generating random bytes and sampling numbers.
 It provides a system-backed generator, a C interface and a `no_std` core for
 applications that supply their own seed material. It runs inside your process

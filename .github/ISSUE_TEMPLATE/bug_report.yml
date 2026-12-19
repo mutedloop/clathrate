@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+name: Bug report
+description: Report a non-security build, runtime, ABI, or documentation issue
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security notice:** Do **not** file suspected cryptographic, side-channel, memory-safety, or entropy-health vulnerabilities here. Report them privately via **Security → Report a vulnerability** (`SECURITY.md`). Never include real seeds, keys, or raw production entropy.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected crate or area
+      options:
+        - clathrate-core
+        - clathrate-sys
+        - clathrate-ffi (C / C++ ABI)
+        - Documentation / examples
+        - Verification / CI tooling
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Target OS, architecture, and compiler versions
+      description: Output of `rustc -V`, OS/kernel version, and C/C++ compiler if applicable
+      placeholder: "macOS 15.x ARM64, rustc 1.87.0, Apple clang 16.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction steps
+      description: Use synthetic inputs only
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Observed vs. expected behavior
+    validations:
+      required: true

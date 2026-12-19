@@ -33,13 +33,15 @@ default trait integration. This does not turn the system crate into `no_std`.
 
 | Target | Available evidence | What remains unverified |
 | --- | --- | --- |
-| macOS ARM64 | Native tests on Apple M3 Pro | Other machines and OS versions |
-| Linux / Android | OS hooks in source; Linux CI configured | Native qualification and live VM restore |
-| Windows | OS hooks in source; MSVC CI configured | Native qualification |
-| WASI Preview 2 | Workspace cross-check | Runtime behavior |
-| Browser WASM | Cross-check with `wasm-js` | Browser integration and runtime behavior |
-| Cortex-M4F | Core cross-check | Actual device, source quality and lifecycle |
+| macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests) | Other hardware and OS versions |
+| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, Valgrind Timecop) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
+| Windows x86_64 | Windows MSVC CI (Clippy and 58 Rust workspace tests including `ProcessPrng`, `VirtualLock` and `QPC`) | Windows C/C++ ABI consumers (currently Unix-only) and multi-host qualification |
+| WASI Preview 2 | Ubuntu CI workspace Clippy cross-check | WASI runtime behavior |
+| Browser WASM | Ubuntu CI Clippy cross-check with `wasm-js` | Browser integration and runtime behavior |
+| Cortex-M4F | Ubuntu CI core Clippy cross-check | Actual device execution, source quality and lifecycle |
 
-The [CI workflow](../.github/workflows/ci.yml) describes intended checks,
-not observed results. See the [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md)
-for exact tools, feature combinations and unsupported paths.
+The [CI workflow](../.github/workflows/ci.yml) runs these automated checks on
+Linux, macOS and Windows GitHub-hosted runners. CI execution does not establish
+physical entropy, live VM snapshot recovery or multi-architecture hardware
+qualification; see the [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md)
+and [security limits](security.md).

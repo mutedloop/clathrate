@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Verified GitHub Actions CI across Linux (including AddressSanitizer and
+  Valgrind Timecop), macOS, Windows MSVC (`58` native tests), bare-metal
+  `no_std` and WASM targets; added repository templates and Dependabot config.
 - Documented project ownership, contributor licensing and
   [third-party test-vector attribution](THIRD_PARTY_NOTICES.md).
 

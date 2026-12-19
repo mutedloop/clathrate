@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/mutedloop/clathrate/security/advisories/new
+    about: Do not open a public issue for suspected cryptographic, side-channel, memory-safety, or entropy vulnerabilities.
