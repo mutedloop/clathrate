@@ -1014,24 +1014,41 @@ payload = {
 print(json.dumps(payload, separators=(",", ":")))
 "#;
 
-    let run_py = |bin: &str| Command::new(bin).args(["-c", py_script]).output();
-    let output = match run_py("python3") {
-        Ok(out) if out.status.success() => out,
+    let run_py = |script: &str| -> std::io::Result<std::process::Output> {
+        let invoke = |bin: &str| Command::new(bin).args(["-c", script]).output();
+        #[cfg(not(windows))]
+        {
+            invoke("python3")
+        }
         #[cfg(windows)]
-        _ => run_py("python").unwrap_or_else(|e| {
+        {
+            match invoke("python") {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => invoke("python3"),
+                Ok(out) if out.status.code() == Some(9009) => invoke("python3"),
+                other => other,
+            }
+        }
+    };
+
+    // Negative self-check: a failing Python script must propagate its failure directly without masking.
+    let neg_out = run_py("import sys; sys.stderr.write('clathrate-py-sentinel'); sys.exit(1)")
+        .unwrap_or_else(|e| {
             panic!(
-                "failed to invoke `python3` or `python` for external arbitrary-precision SP 800-90B verification \
+                "failed to invoke Python for external arbitrary-precision SP 800-90B verification \
                  (install Python 3 or set CLATHRATE_SKIP_EXTERNAL_PYTHON_MATH=1 for an explicit offline skip): {e}"
             )
-        }),
-        #[cfg(not(windows))]
-        Ok(out) => out,
-        #[cfg(not(windows))]
-        Err(e) => panic!(
-            "failed to invoke `python3` for external arbitrary-precision SP 800-90B verification \
-             (install python3 or set CLATHRATE_SKIP_EXTERNAL_PYTHON_MATH=1 for an explicit offline skip): {e}"
-        ),
-    };
+        });
+    assert!(
+        !neg_out.status.success(),
+        "failing Python check must not succeed"
+    );
+    assert!(
+        String::from_utf8_lossy(&neg_out.stderr).contains("clathrate-py-sentinel"),
+        "failing Python check stderr was masked: {:?}",
+        String::from_utf8_lossy(&neg_out.stderr)
+    );
+
+    let output = run_py(py_script).expect("invoke Python arbitrary-precision health cutoff oracle");
     assert!(
         output.status.success(),
         "python3 arbitrary-precision health cutoff oracle failed (status {:?}): {}",
@@ -2203,19 +2220,19 @@ impl SeedSource for MockSeedSource {
     fn pull_healthy_batch(&mut self, dest: &mut [u8]) -> Result<(usize, u64), HealthError> {
         let call_idx = self.pulls;
         self.pulls += 1;
-        if let Some((target_pull, err)) = self.fail_on_pull
-            && call_idx == target_pull
-        {
-            dest.zeroize();
-            if let HealthError::SourceQuarantined { reason, .. } = err {
-                self.state = HealthState::Quarantined(reason);
-            } else {
-                self.state = HealthState::Recovering {
-                    consecutive_ok: 0,
-                    intermittent_strikes: 1,
-                };
+        if let Some((target_pull, err)) = self.fail_on_pull {
+            if call_idx == target_pull {
+                dest.zeroize();
+                if let HealthError::SourceQuarantined { reason, .. } = err {
+                    self.state = HealthState::Quarantined(reason);
+                } else {
+                    self.state = HealthState::Recovering {
+                        consecutive_ok: 0,
+                        intermittent_strikes: 1,
+                    };
+                }
+                return Err(err);
             }
-            return Err(err);
         }
         let n = self.batch_bytes.len().min(dest.len());
         dest[..n].copy_from_slice(&self.batch_bytes[..n]);
@@ -2324,18 +2341,18 @@ fn entropy_accumulator_injectivity_accounting_quorum_and_restart_invariants() {
 
         // Boundary-shift ambiguity probe: shifting 1 byte from `raw_bytes` into `source_id`
         // (preserving `source_id || raw_bytes` concatenation!) MUST produce a distinct preimage.
-        if let Some(first) = block.frames.first()
-            && !first.raw_bytes.is_empty()
-        {
-            let mut shifted = block.clone();
-            let moved = shifted.frames[0].raw_bytes.remove(0);
-            shifted.frames[0].source_id.push(moved);
-            let shifted_encoded = encode_conditioner_preimage(&shifted);
-            assert_ne!(encoded, shifted_encoded);
-            assert_ne!(
-                Sha3_512::digest(&encoded),
-                Sha3_512::digest(&shifted_encoded)
-            );
+        if let Some(first) = block.frames.first() {
+            if !first.raw_bytes.is_empty() {
+                let mut shifted = block.clone();
+                let moved = shifted.frames[0].raw_bytes.remove(0);
+                shifted.frames[0].source_id.push(moved);
+                let shifted_encoded = encode_conditioner_preimage(&shifted);
+                assert_ne!(encoded, shifted_encoded);
+                assert_ne!(
+                    Sha3_512::digest(&encoded),
+                    Sha3_512::digest(&shifted_encoded)
+                );
+            }
         }
     }
 

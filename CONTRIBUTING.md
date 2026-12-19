@@ -29,6 +29,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test --workspace --locked --release
+cargo +1.87.0 check --workspace --all-targets --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
 ```
 
@@ -55,10 +56,16 @@ After reviewing documentation changes, run:
 python3 -BOO tools/s8_audit_verifier.py --refresh-public-inventory
 ```
 
-This checks links, claims, dependencies and pinned files before replacing
-the public inventory. It cannot approve changes to the implementation,
-including edits to Rustdoc inside pinned source files. Never regenerate
-the historical S8 manifest to suppress a check failure.
+This checks links, claims, dependencies, crate packaging rules (`publish = false`
+while experimental) and pinned files before replacing the public inventory.
+`.github/` workflow and template files are validated without hashing them into
+`docs/assurance/current.sha256`, so Dependabot `github-actions` pull requests
+pass CI automatically. By contrast, `Cargo.lock` updates intentionally fail
+closed until a maintainer reviews the updated crate, refreshes the SBOM in
+[docs/AUDIT_PACKAGE_S8.md](docs/AUDIT_PACKAGE_S8.md) and updates the lockfile
+pin in `tools/s8_audit_verifier.py`. It cannot approve changes to the
+implementation, including edits to Rustdoc inside pinned source files. Never
+regenerate the historical S8 manifest to suppress a check failure.
 
 ## Publication checklist for maintainers
 
@@ -69,5 +76,7 @@ the historical S8 manifest to suppress a check failure.
    form. If unavailable, establish and document a monitored private contact
    before inviting reports. Do not submit a real finding to test the form.
 4. Check the actual distribution for the [license](LICENSE), [project notice](NOTICE)
-   and [third-party notices](THIRD_PARTY_NOTICES.md). Review additional
+   and [third-party notices](THIRD_PARTY_NOTICES.md). All workspace crates set
+   `publish = false` while experimental; before any future `crates.io` release,
+   copy standalone license and notice files into each crate directory and review
    obligations for linked or bundled dependencies separately.

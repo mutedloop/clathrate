@@ -154,16 +154,19 @@ PUBLIC_REVISIONS = {
     "clathrate-core/README.md", "clathrate-ffi/README.md", "clathrate-sys/README.md",
     "docs/ASSURANCE_ROADMAP.md", "docs/PROOFS_AND_MATH.md", "tools/s8_audit_verifier.py",
 }
-# Exact reviewed revisions (doc clarifications & Windows CI test portability), not a blanket exception.
+# Exact reviewed revisions (doc clarifications, MSRV 1.87, packaging metadata & Windows CI portability).
 DOCUMENTED_SOURCE_PINS = {
-    "clathrate-core/Cargo.toml": "f09f4226405af42733c9d0155d3d80ae277793ef9f3e7caddd9731f6c5c6a6a5",
-    "clathrate-core/src/health.rs": "693019e793b0dee11323a702bdf77cf5e4fe4b057d105951acb0159a4e6be26e",
+    "Cargo.toml": "6201561c0289304d78285956fbb991fb2014991ada3137afafa03eaa6665afae",
+    "clathrate-core/Cargo.toml": "976f267dfdb8860f9151da5ae2d25d86e7fbf995389eaeaa918e94aa8612bf7b",
+    "clathrate-core/src/health.rs": "0f272a4e68522f438177f80bd0cc523d847dac527c5146cdd80e3722e555c6bc",
     "clathrate-core/src/lib.rs": "f40eee5cf2bc2a219fdffeacc0e2a525cec099f6e91cf1465487e702658a8e4b",
-    "clathrate-core/tests/cryptographic_conformance.rs": "131d3afb87193a16e13b8601f8a55ffa785e4546530f88910fe3fcae81a078d8",
-    "clathrate-core/tests/math_verification.rs": "1e5333a3489a14ea95e5d09c44fae90265ee91c16fd0827d2c82d8a793f6a244",
+    "clathrate-core/tests/cryptographic_conformance.rs": "f8b79290136d2a65b340aef39e2e83fa6d8b8da210481690a118ae54ad5352da",
+    "clathrate-core/tests/math_verification.rs": "41a222fd51e15024d41d84a23363b894f74d05881f2199516011f9808f559cbc",
     "clathrate-core/tests/statistical_regression_streams.rs": "e78498db2dd1396e8d434d761e0d7b43aac8841ca5e20c99116fe1e95a48ef51",
+    "clathrate-ffi/Cargo.toml": "b9c0cf4712afec064155f2142b8c59cfcbf691fdab6beb941b3130a04e0a942b",
     "clathrate-ffi/include/clathrate.h": "6b65104d1215e1da9c7bd2fc020d93a3c638bba6240093105e250cd3c5fa9193",
-    "clathrate-sys/Cargo.toml": "c861e64ec25faaa92cf7a79b5c4b3c0d60b002e469caf02d02cb73dd306a4d5a",
+    "clathrate-sys/Cargo.toml": "e80706cdd11228313e3ed24bbd81cc6966e11d4de9d65c004529aef376d2aa04",
+    "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
 }
@@ -172,7 +175,7 @@ NOTICE_PINS = {
     "THIRD_PARTY_NOTICES.md": "210b7f6022261e5859974af040dc18c9ecf251d11537ac31a8765b2650c84e5e",
 }
 S8_SELFTEST_COUNT = 32
-SELFTEST_COUNT = S8_SELFTEST_COUNT + 6
+SELFTEST_COUNT = S8_SELFTEST_COUNT + 9
 FINAL_SIGNOFF_STEPS: tuple[str, str, str, str] = (
     "s8_verifier_check",
     "s8_verifier_selftest",
@@ -250,31 +253,43 @@ def _source_before_attribution(name: str, data: bytes) -> bytes:
     return shebang + data[len(prefix):]
 
 
+def _is_allowed_github_automation(name: str) -> bool:
+    return (
+        bool(re.fullmatch(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", name))
+        or bool(re.fullmatch(r"\.github/ISSUE_TEMPLATE/[A-Za-z0-9_.-]+\.(?:ya?ml|md)", name))
+        or name in {".github/dependabot.yml", ".github/PULL_REQUEST_TEMPLATE.md"}
+    )
+
+
 def _verify_public_inventory(repo_root: Path, snapshot: str, *, refresh: bool = False) -> None:
     files = sorted(set(_collect_workspace_files(repo_root)) | TRACKER_DOCS)
     original = {
         name: digest for digest, name in (line.split("  ", 1) for line in snapshot.splitlines())
     }
     current: dict[str, str] = {}
+    seen_files: set[str] = set()
     for name in files:
         if name == PUBLIC_MANIFEST:
+            continue
+        if name.startswith(".github/"):
+            if not _is_allowed_github_automation(name):
+                raise RuntimeError(f"unexpected non-documentation file: {name}")
+            seen_files.add(name)
             continue
         if name not in original and not name.endswith(".md") and name not in {
             S8_MANIFEST,
             "tools/check_examples.sh",
             "NOTICE",
-            ".github/dependabot.yml",
-            ".github/ISSUE_TEMPLATE/bug_report.yml",
-            ".github/ISSUE_TEMPLATE/config.yml",
         }:
             raise RuntimeError(f"unexpected non-documentation file: {name}")
         data = (repo_root / name).read_bytes()
         current[name] = _sha256_bytes(data)
+        seen_files.add(name)
         body = _source_before_attribution(name, data)
         if name in original and name not in PUBLIC_REVISIONS:
             if _sha256_bytes(body) != DOCUMENTED_SOURCE_PINS.get(name, original[name]):
                 raise RuntimeError(f"historical S8 file mismatch: {name}")
-    missing = original.keys() - current.keys()
+    missing = original.keys() - seen_files
     if missing:
         raise RuntimeError(f"missing S8 files: {sorted(missing)}")
     for name, digest in NOTICE_PINS.items():
@@ -597,6 +612,67 @@ def _extract_roadmap_snapshots(roadmap_text: str) -> tuple[set[str], dict[str, s
     return all_snapshots, final_by_sprint, last_s8_block
 
 
+def verify_crate_packaging(repo_root: Path) -> None:
+    """Verify workspace package metadata (`repository`, `rust_version`, `publish = false`) and warning-free `cargo package --list`."""
+    cargo_bin = shutil.which("cargo")
+    if cargo_bin is None:
+        raise RuntimeError("cargo binary not found in PATH (required for crate packaging verification)")
+
+    meta_cmd = [cargo_bin, "metadata", "--offline", "--no-deps", "--locked", "--format-version", "1"]
+    res_meta = subprocess.run(meta_cmd, cwd=repo_root, capture_output=True, text=True)
+    if res_meta.returncode != 0:
+        res_meta = subprocess.run(
+            [cargo_bin, "metadata", "--no-deps", "--locked", "--format-version", "1"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        if res_meta.returncode != 0:
+            raise RuntimeError(f"cargo metadata --no-deps failed ({res_meta.returncode}): {res_meta.stderr.strip()}")
+    meta = json.loads(res_meta.stdout)
+    pkgs_by_name = {str(p["name"]): p for p in meta.get("packages", [])}
+
+    expected_crates = ("clathrate-core", "clathrate-sys", "clathrate-ffi")
+    for cname in expected_crates:
+        if cname not in pkgs_by_name:
+            raise RuntimeError(f"missing workspace crate {cname} in cargo metadata")
+        pkg = pkgs_by_name[cname]
+        if pkg.get("publish") != []:
+            raise RuntimeError(
+                f"workspace crate {cname} must set publish = false while experimental (got publish={pkg.get('publish')!r})"
+            )
+        if pkg.get("repository") != "https://github.com/mutedloop/clathrate":
+            raise RuntimeError(
+                f"workspace crate {cname} missing expected repository URL (got {pkg.get('repository')!r})"
+            )
+        if pkg.get("rust_version") != "1.87":
+            raise RuntimeError(
+                f"workspace crate {cname} MSRV mismatch: expected '1.87', got {pkg.get('rust_version')!r}"
+            )
+
+        pkg_cmd = [cargo_bin, "package", "--locked", "--offline", "--allow-dirty", "--list", "-p", cname]
+        res_pkg = subprocess.run(pkg_cmd, cwd=repo_root, capture_output=True, text=True)
+        if res_pkg.returncode != 0:
+            res_pkg = subprocess.run(
+                [cargo_bin, "package", "--locked", "--allow-dirty", "--list", "-p", cname],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+            )
+            if res_pkg.returncode != 0:
+                raise RuntimeError(f"cargo package --list -p {cname} failed: {res_pkg.stderr.strip()}")
+        if "warning:" in res_pkg.stderr.lower():
+            raise RuntimeError(f"cargo package --list -p {cname} emitted warning: {res_pkg.stderr.strip()}")
+        listed = set(res_pkg.stdout.splitlines())
+        for req_entry in ("Cargo.toml", "README.md"):
+            if req_entry not in listed:
+                raise RuntimeError(f"cargo package --list -p {cname} missing {req_entry!r}: {sorted(listed)}")
+        if cname == "clathrate-ffi":
+            for req_ffi in ("include/clathrate.h", "cbindgen.toml"):
+                if req_ffi not in listed:
+                    raise RuntimeError(f"cargo package --list -p clathrate-ffi missing {req_ffi!r}")
+
+
 def compute_cargo_sbom_graph(repo_root: Path) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
     """Query `cargo metadata` (default and `--all-features`) to compute exact non-dev roles (`normal` + `build`) and SPDX licenses."""
     cargo_bin = shutil.which("cargo")
@@ -822,6 +898,7 @@ def verify_audit_package_doc(
         )
     else:
         meta_roles, meta_lic_by_nv = compute_cargo_sbom_graph(repo_root)
+        verify_crate_packaging(repo_root)
 
     allowed_roles = {
         "workspace",
@@ -1403,8 +1480,9 @@ def _expect_raises(fn, substr: str) -> None:
 
 
 def run_self_tests(real_repo: Path) -> None:
-    # Compute live Cargo SBOM dependency graph once (proving live `cargo` succeeds), then reuse across 24 mutations
+    # Compute live Cargo SBOM dependency graph & verify crate packaging once, then reuse graph across mutations
     sbom_graph = compute_cargo_sbom_graph(real_repo)
+    verify_crate_packaging(real_repo)
 
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
@@ -1965,6 +2043,32 @@ def run_self_tests(real_repo: Path) -> None:
         _expect_raises(
             lambda: _verify_public_inventory(notices, m50_txt, refresh=True),
             "missing or modified SPDX header: clathrate-core/src/lib.rs",
+        )
+
+        # 39. Dependabot workflow updates inside `.github/workflows/*.yml` must pass without inventory refresh.
+        dep_pr = base / "dep_pr"
+        shutil.copytree(ok_repo, dep_pr)
+        ci_wf = dep_pr / ".github/workflows/ci.yml"
+        ci_wf.write_text(ci_wf.read_text() + "\n# simulated Dependabot action bump\n")
+        verify_repository_package(dep_pr, precomputed_sbom_graph=sbom_graph)
+
+        # 40. Unapproved files inside `.github/` must still fail closed.
+        bad_gh = base / "bad_gh"
+        shutil.copytree(ok_repo, bad_gh)
+        (bad_gh / ".github/rogue.py").write_text("x = 1\n")
+        _expect_raises(
+            lambda: verify_repository_package(bad_gh, precomputed_sbom_graph=sbom_graph),
+            "unexpected non-documentation file: .github/rogue.py",
+        )
+
+        # 41. Removing `publish = false` from a workspace crate must fail closed in crate packaging check.
+        unpub = base / "unpub"
+        shutil.copytree(ok_repo, unpub)
+        core_toml = unpub / "clathrate-core/Cargo.toml"
+        core_toml.write_text(core_toml.read_text().replace("publish = false\n", ""))
+        _expect_raises(
+            lambda: verify_crate_packaging(unpub),
+            "workspace crate clathrate-core must set publish = false",
         )
 
     print(

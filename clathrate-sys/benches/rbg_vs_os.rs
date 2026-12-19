@@ -150,10 +150,10 @@ impl PersistentBarrierPool {
                     if let Err(payload) = res {
                         let msg =
                             format!("worker {tid} panicked: {}", panic_payload_message(payload));
-                        if let Ok(mut slot) = wp.lock()
-                            && slot.is_none()
-                        {
-                            *slot = Some(msg);
+                        if let Ok(mut slot) = wp.lock() {
+                            if slot.is_none() {
+                                *slot = Some(msg);
+                            }
                         }
                     }
                     eb.wait();
@@ -197,20 +197,19 @@ impl PersistentBarrierPool {
         self.start_barrier.wait();
         let mut first_join_err: Option<String> = None;
         for (idx, h) in self.handles.drain(..).enumerate() {
-            if let Err(payload) = h.join()
-                && first_join_err.is_none()
-            {
-                first_join_err = Some(format!(
-                    "worker {idx} join failed: {}",
-                    panic_payload_message(payload)
-                ));
+            if let Err(payload) = h.join() {
+                if first_join_err.is_none() {
+                    first_join_err = Some(format!(
+                        "worker {idx} join failed: {}",
+                        panic_payload_message(payload)
+                    ));
+                }
             }
         }
-        if panic_on_join_err
-            && !thread::panicking()
-            && let Some(err) = first_join_err
-        {
-            panic!("PersistentBarrierPool worker join error: {err}");
+        if panic_on_join_err && !thread::panicking() {
+            if let Some(err) = first_join_err {
+                panic!("PersistentBarrierPool worker join error: {err}");
+            }
         }
     }
 }

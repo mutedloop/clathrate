@@ -1221,14 +1221,17 @@ if peak[0] >= D("0.5") or f"{peak[0]:.8f}" != "0.49998824" or peak[1] != 18377:
                 .args(["-c", py_script])
                 .output()
         };
-        let output = match run_py("python3") {
-            Ok(out) if out.status.success() => out,
-            #[cfg(windows)]
-            _ => run_py("python").expect("python3 or python required for Q38 verification"),
-            #[cfg(not(windows))]
-            Ok(out) => out,
-            #[cfg(not(windows))]
-            Err(e) => panic!("python3 required for Q38 verification: {e}"),
+        #[cfg(not(windows))]
+        let output = run_py("python3").expect("python3 required for Q38 verification");
+        #[cfg(windows)]
+        let output = match run_py("python") {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                run_py("python3").expect("python or python3 required for Q38 verification")
+            }
+            Ok(out) if out.status.code() == Some(9009) => {
+                run_py("python3").expect("python or python3 required for Q38 verification")
+            }
+            other => other.expect("python required for Q38 verification"),
         };
         assert!(
             output.status.success(),
