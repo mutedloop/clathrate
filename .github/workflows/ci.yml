@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native-matrix:
+    name: Test & Lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+      - name: Check documentation, examples and assurance records
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          bash tools/check_examples.sh
+          python3 -BOO tools/s8_audit_verifier.py --self-test
+      - name: Clippy (-D warnings)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)
+        run: cargo test --locked --workspace -- --nocapture
+      - name: Release and standalone feature checks
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo test --locked --workspace --release
+          cargo check --locked --workspace --all-features
+          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+            cargo test --locked -p "$crate" --no-default-features || exit 1
+          done
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
+
+  no-std-and-wasm:
+    name: Bare-Metal no_std & WASM Targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf, wasm32-wasip2, wasm32-unknown-unknown
+          components: clippy
+      - name: Verify pure no_std build on Cortex-M4F (thumbv7em-none-eabihf)
+        run: cargo clippy --locked -p clathrate-core --target thumbv7em-none-eabihf --all-features -- -D warnings
+      - name: Verify WASI Preview 2 build (wasm32-wasip2)
+        run: cargo clippy --locked --workspace --target wasm32-wasip2 -- -D warnings
+      - name: Verify Browser WASM build (wasm32-unknown-unknown + wasm-js)
+        run: |
+          cargo check --locked -p clathrate-core --target wasm32-unknown-unknown --all-features
+          cargo clippy --locked -p clathrate-ffi --target wasm32-unknown-unknown --features wasm-js -- -D warnings
+
+  address-sanitizer:
+    name: AddressSanitizer (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Run unit and lifecycle tests under AddressSanitizer
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          ASAN_OPTIONS: detect_leaks=0
+        run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --lib --test lifecycle_and_concurrency
+
+  valgrind-timecop:
+    name: Valgrind Memcheck Constant-Time ("Timecop")
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Build staticlib (release) and run Timecop secret-poisoning check
+        run: |
+          cargo build --locked -p clathrate-ffi --release
+          cc -std=c11 -O2 -Wall -Wextra -Werror \
+            -I clathrate-ffi/include \
+            clathrate-ffi/tests/valgrind_timecop.c \
+            target/release/libclathrate.a \
+            -lpthread -ldl -lm \
+            -o target/release/timecop_bin
+          valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 ./target/release/timecop_bin

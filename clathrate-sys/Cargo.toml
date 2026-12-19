@@ -1,0 +1,31 @@
+[package]
+name = "clathrate-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+description = "Experimental system-backed random byte generators with source monitoring and platform-dependent memory protection"
+
+[features]
+default = ["rand-core"]
+rand-core = ["dep:rand_core", "clathrate-core/rand-core"]
+wasm-js = ["getrandom/wasm_js"]
+
+[dependencies]
+clathrate-core = { path = "../clathrate-core" }
+zeroize = { workspace = true }
+rand_core = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "rbg_vs_os"
+harness = false

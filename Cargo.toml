@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = [
+    "clathrate-core",
+    "clathrate-sys",
+    "clathrate-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+zeroize = { version = "1.8", default-features = false }
+rand_core = { version = "0.10.1", default-features = false }
+libc = "0.2"
+getrandom = "0.4.4"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }

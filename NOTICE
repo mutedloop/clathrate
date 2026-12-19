@@ -1,0 +1,9 @@
+Clathrate
+Copyright 2026 mutedloop
+
+Original Clathrate code and documentation are licensed under the Apache
+License, Version 2.0. See LICENSE.
+
+This notice does not claim ownership of third-party material. Selected
+test vectors come from leancrypto and NIST. See THIRD_PARTY_NOTICES.md
+for attribution, applicable terms and source references.

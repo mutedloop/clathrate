@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased
+
+- Documented project ownership, contributor licensing and
+  [third-party test-vector attribution](THIRD_PARTY_NOTICES.md).
+
+- Added a [documentation index](docs/README.md), checked Rust and C examples,
+  integration guidance, target coverage and a separate assurance index.
+- Separated public documentation checks from the original S8 snapshot.
+  No generator, ABI or dependency changes.
+- Qualified security claims in the API documentation and package descriptions.
+  The C quick start now stays under `target/`. Contributors can
+  [refresh public checksums](CONTRIBUTING.md#refresh-documentation-checksums)
+  without rewriting the historical baseline.
+
+## 0.1.0 local baseline
+
+The [local assurance campaign](docs/assurance/README.md) records the
+experimental baseline. This entry does not denote a published or certified release.

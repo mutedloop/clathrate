@@ -1,0 +1,23 @@
+[package]
+name = "clathrate-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+description = "Universal C ABI, liboqs fail-closed RNG callback, and rand_core 0.10 facade for clathrate"
+
+[lib]
+name = "clathrate"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+default = ["rand-core"]
+rand-core = ["dep:rand_core", "clathrate-sys/rand-core"]
+wasm-js = ["clathrate-sys/wasm-js"]
+
+[dependencies]
+clathrate-core = { path = "../clathrate-core" }
+clathrate-sys = { path = "../clathrate-sys", default-features = false }
+rand_core = { workspace = true, optional = true }
+zeroize = { workspace = true }
