@@ -88,15 +88,19 @@ fn query_windows_native_static_libs(
     target_dir: &Path,
 ) -> Vec<String> {
     let mut cmd = Command::new(cargo);
-    cmd.current_dir(workspace_dir).args([
-        "rustc",
-        "--locked",
-        "--profile",
-        cargo_profile,
-        "-p",
-        "clathrate-ffi",
-        "--lib",
-    ]);
+    cmd.current_dir(workspace_dir)
+        .env("CARGO_TERM_COLOR", "never")
+        .args([
+            "rustc",
+            "--color",
+            "never",
+            "--locked",
+            "--profile",
+            cargo_profile,
+            "-p",
+            "clathrate-ffi",
+            "--lib",
+        ]);
     if let Some(triple) = target_triple {
         cmd.args(["--target", triple]);
     }
