@@ -165,6 +165,8 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-core/tests/statistical_regression_streams.rs": "e78498db2dd1396e8d434d761e0d7b43aac8841ca5e20c99116fe1e95a48ef51",
     "clathrate-ffi/Cargo.toml": "b9c0cf4712afec064155f2142b8c59cfcbf691fdab6beb941b3130a04e0a942b",
     "clathrate-ffi/include/clathrate.h": "6b65104d1215e1da9c7bd2fc020d93a3c638bba6240093105e250cd3c5fa9193",
+    "clathrate-ffi/tests/c_abi_smoke.rs": "9bc6db924ecfa378b72880796383a5de4c1257798fb22df90102dd2bb99ef193",
+    "clathrate-ffi/tests/ffi_lifecycle_and_cpp_abi.rs": "91c776e553c030d4bd6353e3f04e370a43e439e6774a0ef99892502a5e766dc7",
     "clathrate-sys/Cargo.toml": "e80706cdd11228313e3ed24bbd81cc6966e11d4de9d65c004529aef376d2aa04",
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",

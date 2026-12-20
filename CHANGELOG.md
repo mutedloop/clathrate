@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added native Windows MSVC (`cl.exe`) C11, C++17, and C++20 `staticlib` and
+  `cdylib` (`clathrate.dll`) ABI consumer tests in `clathrate-ffi` (`#4`).
 - Hardened repository maintenance (`S9`): decoupled `.github/` workflow updates
   from `docs/assurance/current.sha256` for Dependabot compatibility, pinned
   GitHub Actions to commit SHAs, added a dedicated `Rust 1.87.0` MSRV CI job,

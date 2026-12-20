@@ -37,7 +37,7 @@ default trait integration. This does not turn the system crate into `no_std`.
 | --- | --- | --- |
 | macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests) | Other hardware and OS versions |
 | Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, Valgrind Timecop) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
-| Windows x86_64 | Windows MSVC CI (Clippy and 58 Rust workspace tests including `ProcessPrng`, `VirtualLock` and `QPC`) | Windows C/C++ ABI consumers (currently Unix-only) and multi-host qualification |
+| Windows x86_64 | Windows MSVC CI (Clippy, `61` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
 | WASI Preview 2 | Ubuntu CI workspace Clippy cross-check | WASI runtime behavior |
 | Browser WASM | Ubuntu CI Clippy cross-check with `wasm-js` | Browser integration and runtime behavior |
 | Cortex-M4F | Ubuntu CI core Clippy cross-check | Actual device execution, source quality and lifecycle |
