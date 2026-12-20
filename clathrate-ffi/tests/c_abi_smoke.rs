@@ -1,19 +1,36 @@
 // SPDX-FileCopyrightText: 2026 mutedloop
 // SPDX-License-Identifier: Apache-2.0
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 use std::env;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+fn normalize_exe_path(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(stripped);
+            }
+        }
+    }
+    p
+}
+
 fn resolve_cargo_build_layout() -> (Option<String>, String, PathBuf) {
-    let exe = env::current_exe()
-        .expect("failed to query current test executable path")
-        .canonicalize()
-        .expect("failed to canonicalize current test executable path");
+    let exe = normalize_exe_path(
+        env::current_exe()
+            .expect("failed to query current test executable path")
+            .canonicalize()
+            .expect("failed to canonicalize current test executable path"),
+    );
     // Cargo does not export a CLI --target-dir to the test process. Work outwards
     // from the binary so arbitrary parent directories cannot shift the profile.
     let artifact_dir = exe
@@ -46,6 +63,162 @@ fn resolve_cargo_build_layout() -> (Option<String>, String, PathBuf) {
         cargo_profile.to_owned(),
         artifact_dir.to_owned(),
     )
+}
+
+#[cfg(windows)]
+fn query_windows_native_static_libs(
+    cargo: &str,
+    workspace_dir: &Path,
+    cargo_profile: &str,
+    target_triple: Option<&str>,
+    target_dir: &Path,
+) -> Vec<String> {
+    let mut cmd = Command::new(cargo);
+    cmd.current_dir(workspace_dir).args([
+        "rustc",
+        "--locked",
+        "--profile",
+        cargo_profile,
+        "-p",
+        "clathrate-ffi",
+        "--lib",
+    ]);
+    if let Some(triple) = target_triple {
+        cmd.args(["--target", triple]);
+    }
+    cmd.arg("--target-dir").arg(target_dir);
+    if !cfg!(feature = "rand-core") {
+        cmd.arg("--no-default-features");
+    }
+    if cfg!(feature = "wasm-js") {
+        cmd.args(["--features", "wasm-js"]);
+    }
+    cmd.args(["--", "--print=native-static-libs"]);
+    let out = cmd
+        .output()
+        .expect("failed to query rustc native-static-libs");
+    assert!(
+        out.status.success(),
+        "cargo rustc --print=native-static-libs failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line = stderr
+        .lines()
+        .find_map(|ln| ln.split_once("native-static-libs:").map(|(_, rest)| rest))
+        .unwrap_or_else(|| panic!("missing native-static-libs note in:\n{stderr}"));
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+#[cfg(windows)]
+fn resolve_msvc_cl_env(tmp_dir: &Path) -> (PathBuf, Vec<(String, String)>) {
+    let find_cl_in_path = |path_val: &std::ffi::OsStr| -> Option<PathBuf> {
+        env::split_paths(path_val)
+            .map(|dir| dir.join("cl.exe"))
+            .find(|candidate| candidate.is_file())
+    };
+
+    if let Some(path_os) = env::var_os("PATH") {
+        if env::var_os("INCLUDE").is_some() && env::var_os("LIB").is_some() {
+            if let Some(cl) = find_cl_in_path(&path_os) {
+                return (cl, env::vars().collect());
+            }
+        }
+    }
+
+    let pf86 = env::var_os("ProgramFiles(x86)")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
+    let vswhere = pf86
+        .join("Microsoft Visual Studio")
+        .join("Installer")
+        .join("vswhere.exe");
+    assert!(
+        vswhere.is_file(),
+        "vswhere.exe not found at {} (install Visual Studio Build Tools with C++ workload)",
+        vswhere.display()
+    );
+
+    let vs_out = Command::new(&vswhere)
+        .args([
+            "-latest",
+            "-products",
+            "*",
+            "-requires",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-property",
+            "installationPath",
+        ])
+        .output()
+        .expect("failed to execute vswhere.exe");
+    let mut install_path = String::from_utf8_lossy(&vs_out.stdout).trim().to_owned();
+    if install_path.is_empty() {
+        let fallback = Command::new(&vswhere)
+            .args(["-latest", "-products", "*", "-property", "installationPath"])
+            .output()
+            .expect("failed to execute fallback vswhere.exe");
+        install_path = String::from_utf8_lossy(&fallback.stdout).trim().to_owned();
+    }
+    assert!(
+        !install_path.is_empty(),
+        "vswhere.exe returned no Visual Studio installation with VC tools"
+    );
+
+    let vcvars_name = if cfg!(target_arch = "aarch64") {
+        "vcvarsarm64.bat"
+    } else if cfg!(target_arch = "x86") {
+        "vcvars32.bat"
+    } else {
+        "vcvars64.bat"
+    };
+    let vcvars = PathBuf::from(&install_path)
+        .join("VC")
+        .join("Auxiliary")
+        .join("Build")
+        .join(vcvars_name);
+    assert!(
+        vcvars.is_file(),
+        "MSVC environment script not found at {}",
+        vcvars.display()
+    );
+
+    let init_bat = tmp_dir.join("init_msvc_env.bat");
+    fs::write(
+        &init_bat,
+        format!(
+            "@echo off\r\ncall \"{}\" >nul\r\nif errorlevel 1 exit /b 1\r\nset\r\n",
+            vcvars.display()
+        ),
+    )
+    .expect("write init_msvc_env.bat");
+
+    let env_out = Command::new("cmd.exe")
+        .args(["/d", "/c"])
+        .arg(&init_bat)
+        .output()
+        .expect("invoke cmd.exe for vcvars");
+    assert!(
+        env_out.status.success(),
+        "vcvars initialization failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&env_out.stdout),
+        String::from_utf8_lossy(&env_out.stderr)
+    );
+
+    let mut env_pairs = Vec::new();
+    let mut path_value = String::new();
+    for line in String::from_utf8_lossy(&env_out.stdout).lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            if !k.is_empty() {
+                if k.eq_ignore_ascii_case("PATH") {
+                    path_value = v.to_owned();
+                }
+                env_pairs.push((k.to_owned(), v.to_owned()));
+            }
+        }
+    }
+    let cl_exe = find_cl_in_path(std::ffi::OsStr::new(&path_value))
+        .unwrap_or_else(|| panic!("cl.exe not found in initialized vcvars PATH"));
+    (cl_exe, env_pairs)
 }
 
 #[test]
@@ -95,7 +268,11 @@ fn c_consumer_compiles_links_and_runs_against_staticlib_and_header() {
         "cargo build --profile {cargo_profile} -p clathrate-ffi failed"
     );
 
-    let staticlib = artifact_dir.join("libclathrate.a");
+    let staticlib = if cfg!(windows) {
+        artifact_dir.join("clathrate.lib")
+    } else {
+        artifact_dir.join("libclathrate.a")
+    };
     assert!(
         staticlib.exists(),
         "expected staticlib at {}",
@@ -105,7 +282,11 @@ fn c_consumer_compiles_links_and_runs_against_staticlib_and_header() {
     let tmp_dir = env::temp_dir().join(format!("clathrate_c_smoke_{}", std::process::id()));
     fs::create_dir_all(&tmp_dir).unwrap();
     let c_src = tmp_dir.join("smoke.c");
-    let c_bin = tmp_dir.join("smoke_bin");
+    let c_bin = if cfg!(windows) {
+        tmp_dir.join("smoke_bin.exe")
+    } else {
+        tmp_dir.join("smoke_bin")
+    };
 
     let c_program = r#"
 #include "clathrate.h"
@@ -113,6 +294,17 @@ fn c_consumer_compiles_links_and_runs_against_staticlib_and_header() {
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <crtdbg.h>
+#include <stdlib.h>
+static void disable_win_crt_dialogs(void) {
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+}
+#endif
 
 #ifdef NDEBUG
 #error "ABI checks require active assertions"
@@ -136,6 +328,10 @@ int main(void) {
     const uint8_t alpha[] = "c11-abi-smoke-domain";
     ClathrateHandle *h512 = NULL;
     oqs_rand_cb_t oqs_cb = clathrate_oqs_randombytes;
+
+#ifdef _WIN32
+    disable_win_crt_dialogs();
+#endif
 
     /* Global sharded pool */
     assert(clathrate_fill(NULL, 0) == CLATHRATE_OK);
@@ -220,35 +416,92 @@ int main(void) {
 
     let abort_program = r#"
 #include "clathrate.h"
+#include <stdio.h>
+#ifdef _WIN32
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
 
 int main(void) {
+#ifdef _WIN32
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
     /* Must fail closed via abort() when non-zero bytes requested with NULL buffer */
     clathrate_oqs_randombytes(NULL, 32);
+    printf("UNREACHABLE_AFTER_ABORT\n");
     return 0;
 }
 "#;
 
     fs::write(&c_src, c_program).unwrap();
 
-    let cc = env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    let mut compile = Command::new(&cc);
-    compile
-        .arg("-std=c11")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Wpedantic")
-        .arg("-Werror")
-        .arg("-I")
-        .arg(&include_dir)
-        .arg(&c_src)
-        .arg(&staticlib)
-        .arg("-lpthread")
-        .arg("-ldl")
-        .arg("-lm")
-        .arg("-o")
-        .arg(&c_bin);
+    #[cfg(unix)]
+    let compile_out = {
+        let cc = env::var("CC").unwrap_or_else(|_| "cc".to_string());
+        Command::new(&cc)
+            .arg("-std=c11")
+            .arg("-Wall")
+            .arg("-Wextra")
+            .arg("-Wpedantic")
+            .arg("-Werror")
+            .arg("-I")
+            .arg(&include_dir)
+            .arg(&c_src)
+            .arg(&staticlib)
+            .arg("-lpthread")
+            .arg("-ldl")
+            .arg("-lm")
+            .arg("-o")
+            .arg(&c_bin)
+            .output()
+            .expect("failed to invoke C compiler")
+    };
 
-    let compile_out = compile.output().expect("failed to invoke C compiler");
+    #[cfg(windows)]
+    let (cl_exe, msvc_env, win_native_libs) = {
+        let libs = query_windows_native_static_libs(
+            &cargo,
+            workspace_dir,
+            &cargo_profile,
+            target_triple.as_deref(),
+            target_dir,
+        );
+        let (cl, env_map) = resolve_msvc_cl_env(&tmp_dir);
+        (cl, env_map, libs)
+    };
+
+    #[cfg(windows)]
+    let compile_out = {
+        let obj_arg = format!("/Fo:{}", tmp_dir.join("smoke.obj").display());
+        let exe_arg = format!("/Fe:{}", c_bin.display());
+        let mut cmd = Command::new(&cl_exe);
+        cmd.env_clear()
+            .envs(msvc_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .args([
+                "/nologo",
+                "/std:c11",
+                "/TC",
+                "/W4",
+                "/WX",
+                "/MD",
+                "/UNDEBUG",
+                "/D_CRT_SECURE_NO_WARNINGS",
+                "/I",
+            ])
+            .arg(&include_dir)
+            .arg(&obj_arg)
+            .arg(&exe_arg)
+            .arg(&c_src)
+            .arg("/link")
+            .arg(&staticlib)
+            .args(&win_native_libs);
+        cmd.output().expect("failed to invoke MSVC cl.exe")
+    };
+
     if !compile_out.status.success() {
         let _ = fs::remove_dir_all(&tmp_dir);
         panic!(
@@ -279,27 +532,68 @@ int main(void) {
 
     // Compile and run fail-closed abort() test
     let abort_src = tmp_dir.join("abort_check.c");
-    let abort_bin = tmp_dir.join("abort_bin");
+    let abort_bin = if cfg!(windows) {
+        tmp_dir.join("abort_bin.exe")
+    } else {
+        tmp_dir.join("abort_bin")
+    };
     fs::write(&abort_src, abort_program).unwrap();
-    let abort_compile = Command::new(&cc)
-        .arg("-std=c11")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
-        .arg("-I")
-        .arg(&include_dir)
-        .arg(&abort_src)
-        .arg(&staticlib)
-        .arg("-lpthread")
-        .arg("-ldl")
-        .arg("-lm")
-        .arg("-o")
-        .arg(&abort_bin)
-        .output()
-        .expect("failed to compile abort_check.c");
+
+    #[cfg(unix)]
+    let abort_compile = {
+        let cc = env::var("CC").unwrap_or_else(|_| "cc".to_string());
+        Command::new(&cc)
+            .arg("-std=c11")
+            .arg("-Wall")
+            .arg("-Wextra")
+            .arg("-Werror")
+            .arg("-I")
+            .arg(&include_dir)
+            .arg(&abort_src)
+            .arg(&staticlib)
+            .arg("-lpthread")
+            .arg("-ldl")
+            .arg("-lm")
+            .arg("-o")
+            .arg(&abort_bin)
+            .output()
+            .expect("failed to compile abort_check.c")
+    };
+
+    #[cfg(windows)]
+    let abort_compile = {
+        let obj_arg = format!("/Fo:{}", tmp_dir.join("abort_check.obj").display());
+        let exe_arg = format!("/Fe:{}", abort_bin.display());
+        let mut cmd = Command::new(&cl_exe);
+        cmd.env_clear()
+            .envs(msvc_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .args([
+                "/nologo",
+                "/std:c11",
+                "/TC",
+                "/W4",
+                "/WX",
+                "/MD",
+                "/UNDEBUG",
+                "/D_CRT_SECURE_NO_WARNINGS",
+                "/I",
+            ])
+            .arg(&include_dir)
+            .arg(&obj_arg)
+            .arg(&exe_arg)
+            .arg(&abort_src)
+            .arg("/link")
+            .arg(&staticlib)
+            .args(&win_native_libs);
+        cmd.output()
+            .expect("failed to compile abort_check.c with cl.exe")
+    };
+
     assert!(
         abort_compile.status.success(),
-        "abort_check.c failed to compile"
+        "abort_check.c failed to compile:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&abort_compile.stdout),
+        String::from_utf8_lossy(&abort_compile.stderr)
     );
 
     let abort_run = Command::new(&abort_bin)
@@ -307,16 +601,32 @@ int main(void) {
         .expect("failed to run abort_bin");
     let _ = fs::remove_dir_all(&tmp_dir);
 
-    assert_eq!(
-        abort_run.status.code(),
-        None,
-        "clathrate_oqs_randombytes(NULL, 32) exited normally with code {:?} instead of aborting",
-        abort_run.status.code()
+    assert!(
+        !String::from_utf8_lossy(&abort_run.stdout).contains("UNREACHABLE_AFTER_ABORT"),
+        "clathrate_oqs_randombytes(NULL, 32) returned instead of aborting"
     );
-    assert_eq!(
-        abort_run.status.signal(),
-        Some(expected_sigabrt),
-        "clathrate_oqs_randombytes(NULL, 32) must terminate with SIGABRT ({expected_sigabrt}), got status {:?}",
-        abort_run.status
-    );
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            abort_run.status.code(),
+            None,
+            "clathrate_oqs_randombytes(NULL, 32) exited normally with code {:?} instead of aborting",
+            abort_run.status.code()
+        );
+        assert_eq!(
+            abort_run.status.signal(),
+            Some(expected_sigabrt),
+            "clathrate_oqs_randombytes(NULL, 32) must terminate with SIGABRT ({expected_sigabrt}), got status {:?}",
+            abort_run.status
+        );
+    }
+    #[cfg(windows)]
+    {
+        let _ = expected_sigabrt;
+        assert!(
+            !abort_run.status.success() && abort_run.status.code() != Some(0),
+            "clathrate_oqs_randombytes(NULL, 32) must fail closed on Windows, got {:?}",
+            abort_run.status
+        );
+    }
 }
