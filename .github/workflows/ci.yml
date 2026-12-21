@@ -165,13 +165,13 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      - name: Run isolated fuzz/ Clippy and deterministic C leancrypto differential suite
+        run: |
+          cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+          cargo +stable test --manifest-path fuzz/Cargo.toml --locked --release -- --nocapture
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
-      - name: Run isolated fuzz/ Clippy and deterministic C leancrypto differential suite
-        run: |
-          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path fuzz/Cargo.toml --locked --release -- --nocapture
       - name: Run bounded libFuzzer + ASan campaigns across all 3 differential targets
         env:
           ASAN_OPTIONS: detect_leaks=0
