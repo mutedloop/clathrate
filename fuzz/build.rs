@@ -4,6 +4,10 @@
 //! Compiles a pinned, SHA-256-verified `smuellerdd/leancrypto` portable C subset
 //! (`SHA3-512`, `SHAKE256`, `SHAKE512`, `XDRBG-256`, `XDRBG-512`) and `c_shim/lc_diff_shim.c`
 //! for differential conformance and fuzzing against `clathrate-core`.
+//!
+//! All `91` transitive C source files, `.in` templates, and headers are SHA-256-verified and
+//! copied into an isolated staging tree under `OUT_DIR` before compilation so unverified files
+//! in `LEANCRYPTO_SRC_DIR` or `target/leancrypto-cache/` can never be `#include`d.
 
 use std::env;
 use std::fs;
@@ -15,14 +19,31 @@ const LEANCRYPTO_TARBALL_URL: &str = "https://codeload.github.com/smuellerDD/lea
 const LEANCRYPTO_TARBALL_SHA256: &str =
     "a311ef4dc7a3dc38312804f9b20b068b1cdf53981930ce75dc58299a5c489f8d";
 
+/// Complete transitive closure (`91` files) of compiled C sources, `.in` templates, and headers.
 const PINNED_SOURCE_DIGESTS: &[(&str, &str)] = &[
     (
-        "drng/src/xdrbg.c",
-        "3519491dd61f0178dc3e340de5e530ecae33e1632dee9b29ce06ee98afb8d924",
+        "drng/api/lc_rng.h",
+        "7a423be3477c21d24a5e142b8a3c263b6391315a83956f9226cf4b8893919e05",
     ),
     (
         "drng/api/lc_xdrbg.h",
         "bba86692d649ebdad2e5f2a9a5370a1337d947ed4d129a75854df17d81b47c28",
+    ),
+    (
+        "drng/src/rng_api.c",
+        "cadecec4978df57a9f6f0d1b862db5e24d89094ded265170778457053846fa9c",
+    ),
+    (
+        "drng/src/rng_api_non_fips.c",
+        "21450cc114254002dc4b2a7905d3f2c218ab645201e8e15faf2f77c45201e317",
+    ),
+    (
+        "drng/src/seeded_rng.h",
+        "e4bd27c426fd4595b8f4e36bea7526a29183a1050693f5c107ee8701b03d182a",
+    ),
+    (
+        "drng/src/xdrbg.c",
+        "3519491dd61f0178dc3e340de5e530ecae33e1632dee9b29ce06ee98afb8d924",
     ),
     (
         "drng/src/xdrbg256.c",
@@ -33,10 +54,346 @@ const PINNED_SOURCE_DIGESTS: &[(&str, &str)] = &[
         "8ca204b2d714cff43682826a1242499236ab957920fe4689c0ebe8302d235359",
     ),
     (
+        "drng/src/xdrbg_internal.h",
+        "cc823a55756aca2f2bbf939bd6fc0c58afec1830e1a53c5f7f9cd53f1d442e47",
+    ),
+    (
+        "hash/api/lc_ascon_hash.h.in",
+        "7635affcafe186d5ba55c8063d82220cbd9d58317b79abc044c2619babb145a6",
+    ),
+    (
+        "hash/api/lc_cshake.h",
+        "6afc3ef531db44ccbcc8240d6bae36918143df38152dbde3aeab4f8d7cbafc43",
+    ),
+    (
+        "hash/api/lc_hash.h.in",
+        "973008e3895822f4522d71879f238d04daaa56ac6d2ee67e99b1b54deeffcd39",
+    ),
+    (
+        "hash/api/lc_sha256.h",
+        "651e79303d47cce493302b8ebfbc76660f134fbaa8da3d955a312e41c5c37781",
+    ),
+    (
+        "hash/api/lc_sha3.h",
+        "dd056beea77e5b7c13ed2583ffc69db7984aa564df6fb61ca7bd1f3f431b9097",
+    ),
+    (
+        "hash/api/lc_sha512.h",
+        "30d37706579f785c4bf00978ad102d31c4159a3b8574934dcbdb36b0b6b398e2",
+    ),
+    (
+        "hash/api/sha3_arm_asm.h",
+        "35746216f7485691c843103b362c3c1a9baf24e2121db495ba130680fbb0a33c",
+    ),
+    (
+        "hash/api/sha3_arm_ce.h",
+        "2ce14163daf6af13e06852b55bf3035bc258564f955ce0b4f031b4c8a14d32cf",
+    ),
+    (
+        "hash/api/sha3_arm_neon.h",
+        "a2310334351ff7a43ffa95083963fe4db8cb6a86a4fd45e109c2b72ce4ec00d1",
+    ),
+    (
+        "hash/api/sha3_avx2.h",
+        "c422120d0d8e6e8d9014b259b4790c08c0e8c134433fb3d23676d5e5b67d2ea7",
+    ),
+    (
+        "hash/api/sha3_avx512.h",
+        "f4378a0aa09c2f7c1f06cb84425ab96f5ce85f2a75aa42fffe488053f7e06f5f",
+    ),
+    (
+        "hash/api/sha3_c.h",
+        "09d641dd1c729c30d15a57e4941eb4342525bb3a9fda8ecf7f8b65390cf19867",
+    ),
+    (
+        "hash/api/sha3_riscv_asm.h",
+        "217db9ac19485f3fb76e12eb592c1adfbd5f3df3f0da2b4e335b4c4ce4010e00",
+    ),
+    (
+        "hash/src/ascon_null.c",
+        "a8ba5baaab3a7461df8e6c33cb3e070ec598cace83910ac68228f6247b25d6f6",
+    ),
+    (
+        "hash/src/cshake.c",
+        "e407d04c853b207e39dcda4ce5b3eab1f126a575e8f8d4f31a6b07ed83cc2a32",
+    ),
+    (
+        "hash/src/hash.c",
+        "25a9d8de34b112d40f6d82f0ad2855ade929b96252cc57ab9c4670b2db6a793e",
+    ),
+    (
+        "hash/src/hash_alg_status.c",
+        "c18370e568c42d818f110929f2a8a0af430788504c7cd16fe592d4bb006aea20",
+    ),
+    (
+        "hash/src/hash_common.h",
+        "21d33e9e0a5a03478b31fda630629b0cc495a3112346db8207ee78f1e1c7879e",
+    ),
+    (
+        "hash/src/keccak_internal.h",
+        "725ea38b0ef907009e5237986bfe4232dde391c9315ece3a87e3f5a57f2c17c4",
+    ),
+    (
+        "hash/src/sha3_arm_asm_null.c",
+        "850a87e7045f17b5a8288f661fd489860025326d8645787bb04691e3c29d06b8",
+    ),
+    (
+        "hash/src/sha3_arm_ce_null.c",
+        "0c0131f746c4ab49780233f3f579998daa01e5a19f8a701353ef8ce3a41fe46c",
+    ),
+    (
+        "hash/src/sha3_arm_neon_null.c",
+        "f443c8a129f1a10c52678316e234be3b8b273e5f415990c117b35737cf9e4474",
+    ),
+    (
+        "hash/src/sha3_avx2_null.c",
+        "5b0e9aeb2004465c5c0d300dfb0e31156a8c3f2769f0078b288ef519d49424f0",
+    ),
+    (
+        "hash/src/sha3_avx512_null.c",
+        "d6dd8d39a23e1c3759e667c4a89ba8de5cf1bcbe28f3b4cb270aa3eec2a39f13",
+    ),
+    (
         "hash/src/sha3_c.c",
         "78ad399edc770b21c76a55e36a70d9a9cb9000e8a1102605974cbed2e019c0e6",
     ),
+    (
+        "hash/src/sha3_common.h",
+        "1bb7f4025371f38cff2c54e55a66061b7559f79a6a824c29466a17571e8e18a0",
+    ),
+    (
+        "hash/src/sha3_riscv_asm_null.c",
+        "28aa22426128327cfc3e05ec4a9caf7a13590831aff935baffb1151fed083dfc",
+    ),
+    (
+        "hash/src/sha3_riscv_asm_zbb_null.c",
+        "7a4181048fd2323ba1481a00c76fb959fea8cddd164b676fdad3a4e8a1bfc3da",
+    ),
+    (
+        "hash/src/sha3_selector.c",
+        "b71e391e927e42ee2d30c575a6ad20e2f0dba5f39360b112963a3ac3df71c2cf",
+    ),
+    (
+        "hash/src/sha3_selftest.c",
+        "be4a372c45947517925f3bc951615969271cd0540a349da6be088c84c24d1ca4",
+    ),
+    (
+        "hash/src/sha3_selftest.h",
+        "4b3c55d74f66a6dfebe3c6a9048786ff6843e81dc0e89e4bd3076da7b9ab49fd",
+    ),
+    (
+        "hash/src/sponge_common.h",
+        "e00ce1be2422529bd6263a87cc2ca0ade408dc24cffb81bed636f5383d609765",
+    ),
+    (
+        "internal/api/alignment.h",
+        "8c008e02d126830caa3e90eb2d32879340ae73c87cb84fb15748c946b5b7a85b",
+    ),
+    (
+        "internal/api/alignment_x86.h",
+        "368dd04d9c3c0d87f05f5b8187f875f57763e6f6a0ee6ce85a65eb4177915fff",
+    ),
+    (
+        "internal/api/atomic.h",
+        "420420579a1b408124ba6b12d48406a49ce07722abc91996c254b71b0a2f8040",
+    ),
+    (
+        "internal/api/bitshift.h",
+        "bb9f95289e8687e04ada915c1a26a8d89647a51f550e12e6f70cccae18cf62c0",
+    ),
+    (
+        "internal/api/bitshift_be.h",
+        "ba38032d90983a8e6fe083eea476d75b5e7cc8107119235f7fca24393e2b58f5",
+    ),
+    (
+        "internal/api/bitshift_le.h",
+        "e9365be46da6f389859bd6d179b98fa335f47cc13807d5114812f25c19ef6677",
+    ),
+    (
+        "internal/api/build_bug_on.h",
+        "839be0328a5286743ed3da37b6bdc1b123896a29b2e7a6142bc33f63b4a30870",
+    ),
+    (
+        "internal/api/compare.h",
+        "b6f7436919c7e81a2bdbd350ee1312789b6c43a6ef0683c03852145e05235c90",
+    ),
+    (
+        "internal/api/conv_be_le.h",
+        "f10f1ac22575b3a01d3dac69e4716337a02b1460a817bd572e1f142cc8026751",
+    ),
+    (
+        "internal/api/cpufeatures.h",
+        "19e5d2f8c6c1419e94a031e4b89c3a0612fc6d93caeb6a8e77ef1287f5253d98",
+    ),
+    (
+        "internal/api/ext_headers.h",
+        "f9cc4c759487dec28c85e955fe1950d805900053a3322957a4443f474875015f",
+    ),
+    (
+        "internal/api/ext_headers_arm.h",
+        "8b92b96d50eea970042877d984b2de644656ad07c4f7a626cd9bcc8167f95996",
+    ),
+    (
+        "internal/api/ext_headers_internal.h",
+        "42a2e66b2f15c8a0a4633a11d63a105560ecb8c6e3d8c5ae8904ca815d62a904",
+    ),
+    (
+        "internal/api/ext_headers_riscv.h",
+        "809cc488c4a273492c421510cd0b386c9b39b97886ee2cffc6672039bb5f1fa0",
+    ),
+    (
+        "internal/api/ext_headers_x86.h",
+        "af68c252047253ade2411339dd82aee4a154b80a9c6c32ada34dabae62eba8d7",
+    ),
+    (
+        "internal/api/fips_integrity_check.h",
+        "f7677b8516ff6b97d5b0dff905001e1fc86ca42cb00027e4d20e7110551e04c7",
+    ),
+    (
+        "internal/api/fips_mode.h",
+        "efd1d3b47a0a7144454b265215f335331e6047a031b156920a3c77a64ce1b54f",
+    ),
+    (
+        "internal/api/helper.h",
+        "9f2f7f221952b9bceda68d177f267977f3d02419777bec1a83f5625f345130f0",
+    ),
+    (
+        "internal/api/initialization.h",
+        "75f42d9ebeb83b7651fb281e0b6f15d1436aa9eae32c661f460f737e23e449d2",
+    ),
+    (
+        "internal/api/lc_export.h",
+        "42b755b195aaa3a084c90653c738f8cc5d3529e6b80a1bda9a43cd4f0dbd994e",
+    ),
+    (
+        "internal/api/lc_memcmp_secure.h",
+        "3cca7c01d5ca85ebc128326b56e534c904b87b26a8a8139eaf5394202e1a4b2d",
+    ),
+    (
+        "internal/api/lc_memcpy_secure.h",
+        "d642a7a9f30a8c67603f1d17420ddefb1424c9f9a960a24886b7c3ac3b9e4be4",
+    ),
+    (
+        "internal/api/lc_memory_support.h.in",
+        "1591bd42d76152b1e58416e6694d0a765da8e9973a538d053ffaaf32bdc8bc25",
+    ),
+    (
+        "internal/api/lc_memset_secure.h",
+        "ac0b1d2cc1254c057d3582793a987b054a21fe30e87d0596195793a4e8202218",
+    ),
+    (
+        "internal/api/lc_status.h",
+        "58b0a0096667952daad766e497110046c5b9138d7b0185cbda3c05eef071a7d5",
+    ),
+    (
+        "internal/api/left_encode.h",
+        "330b4236c84bf0f0b1d25f8d211287fe152ada2e0825054460581f9b47a7476f",
+    ),
+    (
+        "internal/api/math_helper.h",
+        "a4342d411c82de9214da3714f018afb17987166016a9f1bcdc645792fe6aabc1",
+    ),
+    (
+        "internal/api/null_buffer.h",
+        "06369c3c536b45020a0bc1ce4618b099db99e68e936397f3b16ca617671de554",
+    ),
+    (
+        "internal/api/ret_checkers.h",
+        "c2983c1c3828a9638eeaedad19d81ddbeda1a2035488ad27e880f0716ce62ec9",
+    ),
+    (
+        "internal/api/rotate.h",
+        "f88529d469cb029672964a069da00a5a34045f97c9f1076d9376e4ff69b6bd72",
+    ),
+    (
+        "internal/api/sidechannel_resistance.h",
+        "818a6e69511a225005d255260b5471019cc2eafff46e538025588d299109c18c",
+    ),
+    (
+        "internal/api/status_algorithms.h",
+        "b6a8e8b7a4545e2e3dcea280b57a8f2a80ca3089a4816f05579ff511ae235689",
+    ),
+    (
+        "internal/api/timecop.h",
+        "434289ae65e4d0e255701c0e55d65b4cf6a8b41e85feadfad11c5e49bcd70ac2",
+    ),
+    (
+        "internal/api/visibility.h",
+        "f4379b43151b46cebcc32ebe698ca892b29532867aa838fdcdf55f6333df2a8b",
+    ),
+    (
+        "internal/api/xor.h",
+        "ed1eb19a0ff7c74e5dd75e88451e1673ed3125bab0f9542183a0145c56dd35dc",
+    ),
+    (
+        "internal/src/architecture_posix.c",
+        "f3c9ddb64b6c5325d24395b059c3c79488fbccad0f5362eb136952c533ab5be4",
+    ),
+    (
+        "internal/src/architecture_windows.c",
+        "f206f08e28c00f5dea7113438ea109c9a87e7a375f13b96701f30a9c6e41ca94",
+    ),
+    (
+        "internal/src/compare.c",
+        "25a61fa55f0d421e1046c33701f71fe2361158a2ba300aa07a57c40d116a0ef6",
+    ),
+    (
+        "internal/src/cpufeatures_none.c",
+        "77aedac1ed7f622cf77437f7fa6c3457227f6eeba83e054a28c292cedf3a155f",
+    ),
+    (
+        "internal/src/fips_integrity_checker_none.c",
+        "5f79ee0a7eed4b84449fc0c375b05590efe6fd742fb73279a034f31157268d05",
+    ),
+    (
+        "internal/src/fips_mode.c",
+        "f3888dcaf8ba0916dfdb153edb0ce743965e283ae6e0ab47b6047f4693486a25",
+    ),
+    (
+        "internal/src/left_encode.c",
+        "13bf9a6e7323b11e6c7f6f5837fd4d49d856c47e6a6f310457d71806816122ee",
+    ),
+    (
+        "internal/src/memcmp_secure_c.c",
+        "0d048aedc86c0b5b18eda63ae176ba4e6831866fad12706e1e2743b9842a8805",
+    ),
+    (
+        "internal/src/memcmp_secure_internal.h",
+        "905a6dde917d8334ad928a2da697e7bee33fd33776eff9a95570e715d3750e31",
+    ),
+    (
+        "internal/src/memcpy_secure_c.c",
+        "db0caa20ec97b96f9312abe7f7ee76fa4472daa78215bc7ecef8010337d4419d",
+    ),
+    (
+        "internal/src/memcpy_secure_internal.h",
+        "6338831c8793ba60c2e6aadc5054052209d4d148b57fcfd136289aa0db434b64",
+    ),
+    (
+        "internal/src/memory_support.c",
+        "4a3421415f155e14ea6b8c9ab5577b8feb464f1b82f4751d39fd7c60b52e05fc",
+    ),
+    (
+        "internal/src/null_buffer.c",
+        "7c9fdffc1d0848d067706a6c6055effc7477b991e2ce67f99bc4f9c25b11a4db",
+    ),
+    (
+        "internal/src/status_algorithms.c",
+        "da3a76a8e9b208e52ab1827cbbf4102f26449e031aab0c7b29a22f633e170dc6",
+    ),
+    (
+        "internal/src/status_api.c",
+        "aa47b550251d8b232a47a6aaea809a9b09a879287a01abc898555ca8d6f6e727",
+    ),
 ];
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 /// Self-contained FIPS 180-4 SHA-256 so `fuzz/build.rs` verifies upstream tarballs and
 /// source files without adding cryptographic crates to `[build-dependencies]`.
@@ -130,34 +487,41 @@ fn verify_pinned_leancrypto_tree(src_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_leancrypto_sources(manifest_dir: &Path) -> PathBuf {
-    println!("cargo:rerun-if-env-changed=LEANCRYPTO_SRC_DIR");
+fn resolve_leancrypto_sources(manifest_dir: &Path) -> Result<PathBuf, String> {
     if let Ok(custom_dir) = env::var("LEANCRYPTO_SRC_DIR") {
-        let p = PathBuf::from(custom_dir);
-        verify_pinned_leancrypto_tree(&p).unwrap_or_else(|e| {
-            panic!("LEANCRYPTO_SRC_DIR failed pinned revision verification: {e}")
-        });
-        return p;
+        let p = PathBuf::from(&custom_dir);
+        verify_pinned_leancrypto_tree(&p)
+            .map_err(|e| format!("LEANCRYPTO_SRC_DIR failed pinned revision verification: {e}"))?;
+        for &(rel, _) in PINNED_SOURCE_DIGESTS {
+            println!("cargo:rerun-if-changed={}", p.join(rel).display());
+        }
+        return Ok(p);
     }
 
     let cache_base = manifest_dir
         .parent()
-        .expect("fuzz/ parent repo root")
+        .ok_or_else(|| "fuzz/ must reside inside repository root".to_string())?
         .join("target")
         .join("leancrypto-cache");
-    fs::create_dir_all(&cache_base).expect("create target/leancrypto-cache");
+    fs::create_dir_all(&cache_base)
+        .map_err(|e| format!("failed to create {}: {e}", cache_base.display()))?;
 
     let extracted = cache_base.join(format!("leancrypto-{LEANCRYPTO_COMMIT}"));
     if verify_pinned_leancrypto_tree(&extracted).is_ok() {
-        return extracted;
+        return Ok(extracted);
+    }
+    if extracted.exists() {
+        let _ = fs::remove_dir_all(&extracted);
     }
 
     let pid = std::process::id();
-    let staging = cache_base.join(format!("staging-{pid}"));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).expect("create staging directory");
+    let staging_path = cache_base.join(format!("staging-{pid}"));
+    let _ = fs::remove_dir_all(&staging_path);
+    fs::create_dir_all(&staging_path)
+        .map_err(|e| format!("failed to create {}: {e}", staging_path.display()))?;
+    let _staging_guard = TempDirGuard(staging_path.clone());
 
-    let tarball = staging.join("leancrypto.tar.gz");
+    let tarball = staging_path.join("leancrypto.tar.gz");
     let status = Command::new("curl")
         .args([
             "-fsSL",
@@ -165,69 +529,96 @@ fn resolve_leancrypto_sources(manifest_dir: &Path) -> PathBuf {
             "3",
             LEANCRYPTO_TARBALL_URL,
             "-o",
-            tarball.to_str().expect("utf-8 tarball path"),
+            tarball.to_str().ok_or("non-utf8 tarball path")?,
         ])
         .status()
-        .expect("curl is required to fetch pinned smuellerdd/leancrypto archive (or set LEANCRYPTO_SRC_DIR)");
-    assert!(
-        status.success(),
-        "failed to download {LEANCRYPTO_TARBALL_URL} (exit: {status})"
-    );
+        .map_err(|e| {
+            format!(
+                "curl is required to fetch pinned smuellerdd/leancrypto archive (or set LEANCRYPTO_SRC_DIR): {e}"
+            )
+        })?;
+    if !status.success() {
+        return Err(format!(
+            "failed to download {LEANCRYPTO_TARBALL_URL} (exit: {status})"
+        ));
+    }
 
-    let tarball_bytes = fs::read(&tarball).expect("read downloaded leancrypto tarball");
+    let tarball_bytes = fs::read(&tarball)
+        .map_err(|e| format!("failed to read downloaded {}: {e}", tarball.display()))?;
     let actual_tar_sha = sha256_hex(&tarball_bytes);
-    assert_eq!(
-        actual_tar_sha, LEANCRYPTO_TARBALL_SHA256,
-        "downloaded leancrypto tarball SHA-256 mismatch"
-    );
+    if actual_tar_sha != LEANCRYPTO_TARBALL_SHA256 {
+        return Err(format!(
+            "downloaded leancrypto tarball SHA-256 mismatch: got {actual_tar_sha}, expected {LEANCRYPTO_TARBALL_SHA256}"
+        ));
+    }
 
     let tar_status = Command::new("tar")
         .args([
             "-xzf",
-            tarball.to_str().expect("utf-8 tarball path"),
+            tarball.to_str().ok_or("non-utf8 tarball path")?,
             "-C",
-            staging.to_str().expect("utf-8 staging path"),
+            staging_path.to_str().ok_or("non-utf8 staging path")?,
         ])
         .status()
-        .expect("tar is required to unpack pinned leancrypto archive");
-    assert!(
-        tar_status.success(),
-        "failed to unpack leancrypto archive (exit: {tar_status})"
-    );
+        .map_err(|e| format!("tar is required to unpack leancrypto archive: {e}"))?;
+    if !tar_status.success() {
+        return Err(format!(
+            "failed to unpack leancrypto archive (exit: {tar_status})"
+        ));
+    }
 
-    let staged_tree = staging.join(format!("leancrypto-{LEANCRYPTO_COMMIT}"));
-    verify_pinned_leancrypto_tree(&staged_tree)
-        .expect("unpacked leancrypto archive failed file-level SHA-256 verification");
+    let staged_tree = staging_path.join(format!("leancrypto-{LEANCRYPTO_COMMIT}"));
+    verify_pinned_leancrypto_tree(&staged_tree)?;
 
     if !extracted.exists() {
         let _ = fs::rename(&staged_tree, &extracted);
     }
-    let _ = fs::remove_dir_all(&staging);
 
-    verify_pinned_leancrypto_tree(&extracted)
-        .expect("cached leancrypto directory failed SHA-256 verification");
-    extracted
+    verify_pinned_leancrypto_tree(&extracted)?;
+    Ok(extracted)
 }
 
-fn generate_configured_headers(lc_root: &Path, out_dir: &Path) -> PathBuf {
+/// Copies only the `91` SHA-256-verified files into an isolated directory under `OUT_DIR`
+/// and renders the three Meson `.in` headers so no unverified file can ever be `#include`d.
+fn materialize_confined_tree(lc_root: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let confined_src = out_dir.join("lc_verified_src");
+    let _ = fs::remove_dir_all(&confined_src);
+    for &(rel, expected_sha) in PINNED_SOURCE_DIGESTS {
+        let src = lc_root.join(rel);
+        let bytes = fs::read(&src).map_err(|e| format!("read {}: {e}", src.display()))?;
+        let actual_sha = sha256_hex(&bytes);
+        if actual_sha != expected_sha {
+            return Err(format!(
+                "SHA-256 mismatch while staging {}: got {actual_sha}, expected {expected_sha}",
+                src.display()
+            ));
+        }
+        let dst = confined_src.join(rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        fs::write(&dst, &bytes).map_err(|e| format!("write {}: {e}", dst.display()))?;
+    }
+
     let gen_inc = out_dir.join("lc_generated_inc");
-    fs::create_dir_all(&gen_inc).expect("create lc_generated_inc");
+    fs::create_dir_all(&gen_inc).map_err(|e| format!("mkdir {}: {e}", gen_inc.display()))?;
 
-    let hash_h = fs::read_to_string(lc_root.join("hash/api/lc_hash.h.in"))
-        .expect("read lc_hash.h.in")
+    let hash_h = fs::read_to_string(confined_src.join("hash/api/lc_hash.h.in"))
+        .map_err(|e| format!("read lc_hash.h.in: {e}"))?
         .replace("@hash_common_alignment@", "8");
-    fs::write(gen_inc.join("lc_hash.h"), hash_h).expect("write lc_hash.h");
+    fs::write(gen_inc.join("lc_hash.h"), hash_h).map_err(|e| format!("write lc_hash.h: {e}"))?;
 
-    let ascon_h = fs::read_to_string(lc_root.join("hash/api/lc_ascon_hash.h.in"))
-        .expect("read lc_ascon_hash.h.in")
+    let ascon_h = fs::read_to_string(confined_src.join("hash/api/lc_ascon_hash.h.in"))
+        .map_err(|e| format!("read lc_ascon_hash.h.in: {e}"))?
         .replace(
             "#mesondefine LC_DEF_ASCON_AVX512",
             "/* #undef LC_DEF_ASCON_AVX512 */",
         );
-    fs::write(gen_inc.join("lc_ascon_hash.h"), ascon_h).expect("write lc_ascon_hash.h");
+    fs::write(gen_inc.join("lc_ascon_hash.h"), ascon_h)
+        .map_err(|e| format!("write lc_ascon_hash.h: {e}"))?;
 
-    let mut mem_h = fs::read_to_string(lc_root.join("internal/api/lc_memory_support.h.in"))
-        .expect("read lc_memory_support.h.in");
+    let mut mem_h = fs::read_to_string(confined_src.join("internal/api/lc_memory_support.h.in"))
+        .map_err(|e| format!("read lc_memory_support.h.in: {e}"))?;
     for sym in [
         "LC_DEF_HOST_X86_64",
         "LC_DEF_HOST_ARM32_NEON",
@@ -238,21 +629,50 @@ fn generate_configured_headers(lc_root: &Path, out_dir: &Path) -> PathBuf {
             &format!("/* #undef {sym} */"),
         );
     }
-    fs::write(gen_inc.join("lc_memory_support.h"), mem_h).expect("write lc_memory_support.h");
+    fs::write(gen_inc.join("lc_memory_support.h"), mem_h)
+        .map_err(|e| format!("write lc_memory_support.h: {e}"))?;
 
-    gen_inc
+    Ok((confined_src, gen_inc))
+}
+
+fn compiler_is_apple_clang(compiler: &cc::Tool) -> bool {
+    let out = Command::new(compiler.path()).arg("--version").output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).contains("Apple clang"),
+        Err(_) => false,
+    }
+}
+
+fn rustflags_enable_asan() -> bool {
+    if env::var("CLATHRATE_FUZZ_C_ASAN").as_deref() == Ok("1") {
+        return true;
+    }
+    if let Ok(encoded) = env::var("CARGO_ENCODED_RUSTFLAGS") {
+        if encoded
+            .split('\x1f')
+            .any(|f| f.contains("sanitizer=address"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=c_shim/lc_diff_shim.h");
+    println!("cargo:rerun-if-changed=c_shim/lc_diff_shim.c");
+    println!("cargo:rerun-if-env-changed=LEANCRYPTO_SRC_DIR");
+    println!("cargo:rerun-if-env-changed=CLATHRATE_FUZZ_C_ASAN");
+
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
-    println!("cargo:rerun-if-changed=c_shim/lc_diff_shim.h");
-    println!("cargo:rerun-if-changed=c_shim/lc_diff_shim.c");
-
-    let lc_root = resolve_leancrypto_sources(&manifest_dir);
-    let gen_inc = generate_configured_headers(&lc_root, &out_dir);
+    let raw_lc_root = resolve_leancrypto_sources(&manifest_dir)
+        .unwrap_or_else(|e| panic!("failed to resolve pinned leancrypto sources: {e}"));
+    let (confined_lc, gen_inc) = materialize_confined_tree(&raw_lc_root, &out_dir)
+        .unwrap_or_else(|e| panic!("failed to stage verified leancrypto tree: {e}"));
 
     let arch_src = if target_os == "windows" {
         "internal/src/architecture_windows.c"
@@ -300,15 +720,15 @@ fn main() {
         .warnings(false)
         .include(&gen_inc)
         .include(manifest_dir.join("c_shim"))
-        .include(lc_root.join("internal/api"))
-        .include(lc_root.join("hash/api"))
-        .include(lc_root.join("hash/src"))
-        .include(lc_root.join("drng/api"))
-        .include(lc_root.join("drng/src"))
+        .include(confined_lc.join("internal/api"))
+        .include(confined_lc.join("hash/api"))
+        .include(confined_lc.join("hash/src"))
+        .include(confined_lc.join("drng/api"))
+        .include(confined_lc.join("drng/src"))
         .file(manifest_dir.join("c_shim/lc_diff_shim.c"));
 
     for rel in lc_c_files {
-        build.file(lc_root.join(rel));
+        build.file(confined_lc.join(rel));
     }
 
     if target_os != "windows" {
@@ -318,6 +738,19 @@ fn main() {
             .flag_if_supported("-fno-strict-aliasing")
             .define("_GNU_SOURCE", None)
             .define("_POSIX_C_SOURCE", Some("200809L"));
+
+        if rustflags_enable_asan() {
+            let compiler = build.get_compiler();
+            build
+                .flag("-fno-omit-frame-pointer")
+                .flag_if_supported("-fsanitize=fuzzer-no-link");
+            // Apple Xcode clang renames `__asan_version_mismatch_check_v8` to an Apple-private
+            // symbol incompatible with rustc's upstream LLVM ASan runtime; upstream LLVM clang
+            // and GCC on Linux (or Homebrew LLVM clang) share `__asan_version_mismatch_check_v8`.
+            if !compiler_is_apple_clang(&compiler) {
+                build.flag("-fsanitize=address");
+            }
+        }
     }
 
     build.compile("leancrypto_diff_shim");

@@ -176,8 +176,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
-      - name: Run bounded libFuzzer + ASan campaigns across all 3 differential targets
+      - name: Run bounded libFuzzer + ASan campaigns across all 3 differential targets (Rust + C ASan)
         env:
+          CC: clang
+          CLATHRATE_FUZZ_C_ASAN: "1"
           ASAN_OPTIONS: detect_leaks=0
           RUSTFLAGS: -Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4 -Cllvm-args=-sanitizer-coverage-inline-8bit-counters -Cllvm-args=-sanitizer-coverage-pc-table -Cllvm-args=-sanitizer-coverage-trace-compares -Zsanitizer=address
         run: |

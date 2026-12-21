@@ -5,7 +5,9 @@
 //! `smuellerdd/leancrypto` (`ae226383c45583ce0718c584a3cba69340ac4aad`) side-by-side
 //! with `clathrate-core` on stable Rust (`cargo test --manifest-path fuzz/Cargo.toml`).
 
-use clathrate_core::{MAX_ALPHA_BYTES, Sha3_512, Shake256, Shake512, Xdrbg256, Xdrbg512};
+use clathrate_core::{
+    MAX_ALPHA_BYTES, Sha3_512, Shake256, Shake512, Xdrbg256, Xdrbg512, XdrbgCore, XdrbgError,
+};
 use clathrate_fuzz::{
     LC_SPONGE_SHA3_512, LC_SPONGE_SHAKE256, LC_SPONGE_SHAKE512, LcSponge, LcXdrbg256, LcXdrbg512,
     fuzz_sponges_chunked, fuzz_xdrbg_multichunk_alpha, fuzz_xdrbg_single_chunk,
@@ -262,48 +264,82 @@ fn xdrbg_multichunk_alpha_and_zero_length_generate_characterization() {
         }
     }
 
-    // 2. Empirical C `leancrypto` findings discovered during differential execution:
-    //    (a) `lc_rng_generate(..., alphalen = 85)` returns `-EINVAL` (matching `AlphaTooLong`).
+    // 2. Empirical C `leancrypto` findings verified across BOTH XDRBG-256 and XDRBG-512:
+    //    (a) Overlong `alphalen in {85, 86, 255}` fails on both `lc_rng_seed` and
+    //        `lc_rng_generate` (matching `clathrate-core` `Err(XdrbgError::AlphaTooLong)`).
     //    (b) `lc_rng_generate(..., outlen = 0)` skips `while (outlen)` without ratcheting `V`,
-    //        whereas `clathrate` `generate(&mut [], alpha)` performs ToSC 2024 Algorithm 2's
+    //        whereas `clathrate-core` `generate(&mut [], alpha)` performs ToSC 2024 Algorithm 2's
     //        `l = 0` state ratchet `V <- XOF(V' || alpha || encode(2, |alpha|), |V|)`.
-    let mut cl256 = Xdrbg256::new_unseeded();
-    let mut lc256 = LcXdrbg256::new_unseeded();
-    cl256.instantiate(&seed, &[]).unwrap();
-    lc256.seed(&seed, &[]).unwrap();
+    fn verify_zero_len_and_overlong_alpha<
+        const RATE: usize,
+        const STATE_LEN: usize,
+        const MAX_CHUNK: usize,
+        const MIN_INIT: usize,
+        const MIN_RESEED: usize,
+    >(
+        mut cl: XdrbgCore<RATE, STATE_LEN, MAX_CHUNK, MIN_INIT, MIN_RESEED>,
+        mut lc: clathrate_fuzz::LcXdrbg<STATE_LEN>,
+        sponge_kind: u32,
+        seed: &[u8],
+    ) {
+        cl.instantiate(seed, &[]).unwrap();
+        lc.seed(seed, &[]).unwrap();
 
-    let mut dummy = [0u8; 1];
-    assert!(lc256.generate(&mut dummy, &[0x42; 85]).is_err());
+        let mut dummy = [0xEEu8; 16];
+        for bad_len in [85usize, 86, 255] {
+            let bad_alpha = vec![0x42u8; bad_len];
+            assert!(matches!(
+                cl.reseed_unchecked(seed, &bad_alpha),
+                Err(XdrbgError::AlphaTooLong { .. })
+            ));
+            assert!(lc.seed(seed, &bad_alpha).is_err());
+            assert!(matches!(
+                cl.generate(&mut dummy, &bad_alpha),
+                Err(XdrbgError::AlphaTooLong { .. })
+            ));
+            assert!(lc.generate(&mut dummy, &bad_alpha).is_err());
+        }
 
-    let v_before = lc256.export_v().unwrap();
-    lc256.generate(&mut [], b"ratchet-context").unwrap();
-    assert_eq!(
-        lc256.export_v().unwrap(),
-        v_before,
-        "leancrypto xdrbg.c `while (outlen)` leaves V unchanged when outlen == 0"
+        let v_before = lc.export_v().unwrap();
+        lc.generate(&mut [], b"ratchet-context").unwrap();
+        assert_eq!(
+            lc.export_v().unwrap(),
+            v_before,
+            "leancrypto xdrbg.c `while (outlen)` leaves state->v unchanged when outlen == 0"
+        );
+
+        cl.generate(&mut [], b"ratchet-context").unwrap();
+        let mut expected_v_after_ratchet = [0u8; STATE_LEN];
+        let mut xof = LcSponge::new(sponge_kind);
+        xof.absorb(&v_before);
+        xof.absorb(b"ratchet-context");
+        xof.absorb(&[2 * 85 + (b"ratchet-context".len() as u8)]);
+        xof.squeeze(&mut expected_v_after_ratchet);
+
+        let mut actual_next = [0u8; STATE_LEN];
+        cl.generate(&mut actual_next, &[]).unwrap();
+        let mut step2 = LcSponge::new(sponge_kind);
+        step2.absorb(&expected_v_after_ratchet);
+        step2.absorb(&[2 * 85]);
+        let mut discard_v = [0u8; STATE_LEN];
+        let mut expected_next = [0u8; STATE_LEN];
+        step2.squeeze(&mut discard_v);
+        step2.squeeze(&mut expected_next);
+        assert_eq!(actual_next, expected_next);
+    }
+
+    verify_zero_len_and_overlong_alpha(
+        Xdrbg256::new_unseeded(),
+        LcXdrbg256::new_unseeded(),
+        LC_SPONGE_SHAKE256,
+        &seed,
     );
-
-    // Confirm clathrate's 0-byte generate matches manual ToSC 2024 Algorithm 2 `l = 0` ratchet:
-    cl256.generate(&mut [], b"ratchet-context").unwrap();
-    let mut expected_v_after_ratchet = [0u8; 64];
-    let mut xof = LcSponge::new(LC_SPONGE_SHAKE256);
-    xof.absorb(&v_before);
-    xof.absorb(b"ratchet-context");
-    xof.absorb(&[2 * 85 + (b"ratchet-context".len() as u8)]);
-    xof.squeeze(&mut expected_v_after_ratchet);
-
-    // Squeeze 64 B from `cl256` and from a fresh `lc256` seeded directly to `expected_v_after_ratchet`?
-    // Even simpler: compute next single-chunk output from `expected_v_after_ratchet` via `LcSponge`:
-    let mut actual_next = [0u8; 64];
-    cl256.generate(&mut actual_next, &[]).unwrap();
-    let mut step2 = LcSponge::new(LC_SPONGE_SHAKE256);
-    step2.absorb(&expected_v_after_ratchet);
-    step2.absorb(&[2 * 85]);
-    let mut discard_v = [0u8; 64];
-    let mut expected_next = [0u8; 64];
-    step2.squeeze(&mut discard_v);
-    step2.squeeze(&mut expected_next);
-    assert_eq!(actual_next, expected_next);
+    verify_zero_len_and_overlong_alpha(
+        Xdrbg512::new_unseeded(),
+        LcXdrbg512::new_unseeded(),
+        LC_SPONGE_SHAKE512,
+        &seed,
+    );
 }
 
 #[test]

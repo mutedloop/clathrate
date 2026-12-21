@@ -9,7 +9,7 @@
 //! and deterministic `cargo test` (`tests/differential_conformance.rs`).
 
 use clathrate_core::{
-    MAX_ALPHA_BYTES, Sha3_512, Shake256, Shake512, Xdrbg256, Xdrbg512, XdrbgError,
+    MAX_ALPHA_BYTES, Sha3_512, Shake256, Shake512, Xdrbg256, Xdrbg512, XdrbgCore, XdrbgError,
 };
 
 pub const LC_SPONGE_SHA3_512: u32 = 0;
@@ -387,8 +387,8 @@ pub fn fuzz_sponges_chunked(data: &[u8]) {
 
 /// Target 2 (`xdrbg_single_chunk`):
 /// Differentially tests `Xdrbg256` and `Xdrbg512` `instantiate` -> `reseed` -> single-chunk
-/// `generate` (`1 <= |dest| <= maxout`, `0 <= |alpha| <= 84`) byte-for-byte parity (and
-/// overlong `|alpha| > 84` + unseeded error parity + `0`-byte generate characterization)
+/// `generate` (`1 <= |dest| <= maxout`, `0 <= |alpha| <= 84`) byte-for-byte output parity,
+/// subsequent-output stream equivalence, and unseeded / overlong `|alpha| > 84` error parity
 /// against C `leancrypto`.
 pub fn fuzz_xdrbg_single_chunk(data: &[u8]) {
     let mut cur = ByteCursor::new(data);
@@ -397,157 +397,144 @@ pub fn fuzz_xdrbg_single_chunk(data: &[u8]) {
     let init_seed = cur.take_padded(init_seed_len);
     let init_alpha = cur.take_padded(init_alpha_len);
 
-    // Both implementations reject unseeded generate and overlong alpha (> 84 B).
-    let mut cl256 = Xdrbg256::new_unseeded();
-    let mut lc256 = LcXdrbg256::new_unseeded();
-    let mut probe = [0u8; 16];
-    assert_eq!(
-        cl256.generate(&mut probe, &[]),
-        Err(XdrbgError::NotInstantiated)
-    );
-    assert!(lc256.generate(&mut probe, &[]).is_err());
-
-    let overlong_alpha = [0xAAu8; MAX_ALPHA_BYTES + 1];
-    assert!(matches!(
-        cl256.instantiate_unchecked(&init_seed, &overlong_alpha),
-        Err(XdrbgError::AlphaTooLong { .. })
-    ));
-    assert!(lc256.seed(&init_seed, &overlong_alpha).is_err());
-
-    let mut cl512 = Xdrbg512::new_unseeded();
-    let mut lc512 = LcXdrbg512::new_unseeded();
-    assert_eq!(
-        cl512.generate(&mut probe, &[]),
-        Err(XdrbgError::NotInstantiated)
-    );
-    assert!(lc512.generate(&mut probe, &[]).is_err());
-    assert!(matches!(
-        cl512.instantiate_unchecked(&init_seed, &overlong_alpha),
-        Err(XdrbgError::AlphaTooLong { .. })
-    ));
-    assert!(lc512.seed(&init_seed, &overlong_alpha).is_err());
-
-    // Instantiate both Xdrbg256 and Xdrbg512 (using checked `instantiate` when seed >= MIN_INIT_SEED).
-    if init_seed.len() >= Xdrbg256::min_init_seed_len() {
-        cl256.instantiate(&init_seed, &init_alpha).unwrap();
-    } else {
-        assert!(matches!(
-            cl256.instantiate(&init_seed, &init_alpha),
-            Err(XdrbgError::SeedTooShort { .. })
-        ));
-        cl256
-            .instantiate_unchecked(&init_seed, &init_alpha)
-            .unwrap();
-    }
-    lc256.seed(&init_seed, &init_alpha).unwrap();
-
-    if init_seed.len() >= Xdrbg512::min_init_seed_len() {
-        cl512.instantiate(&init_seed, &init_alpha).unwrap();
-    } else {
-        assert!(matches!(
-            cl512.instantiate(&init_seed, &init_alpha),
-            Err(XdrbgError::SeedTooShort { .. })
-        ));
-        cl512
-            .instantiate_unchecked(&init_seed, &init_alpha)
-            .unwrap();
-    }
-    lc512.seed(&init_seed, &init_alpha).unwrap();
-
-    // Execute up to 8 transcript operations (reseeds and single-chunk generates).
+    // Pre-decode up to 8 transcript steps so the generic helper runs identically on 256 and 512.
     let n_ops = 1 + ((cur.next_u8() as usize) % 8);
+    let mut steps: Vec<(bool, Vec<u8>, Vec<u8>, usize)> = Vec::with_capacity(n_ops);
     for _ in 0..n_ops {
         let op = cur.next_u8();
         let alpha_len = (cur.next_u8() as usize) % (MAX_ALPHA_BYTES + 1);
         let alpha = cur.take_padded(alpha_len);
-
         if (op & 0x03) == 0 {
-            // Reseed step
             let rseed_len = (cur.next_u8() as usize) % 240;
             let rseed = cur.take_padded(rseed_len);
-
-            if rseed.len() >= Xdrbg256::min_reseed_len() {
-                cl256.reseed(&rseed, &alpha).unwrap();
-            } else {
-                assert!(matches!(
-                    cl256.reseed(&rseed, &alpha),
-                    Err(XdrbgError::SeedTooShort { .. })
-                ));
-                cl256.reseed_unchecked(&rseed, &alpha).unwrap();
-            }
-            lc256.seed(&rseed, &alpha).unwrap();
-
-            if rseed.len() >= Xdrbg512::min_reseed_len() {
-                cl512.reseed(&rseed, &alpha).unwrap();
-            } else {
-                assert!(matches!(
-                    cl512.reseed(&rseed, &alpha),
-                    Err(XdrbgError::SeedTooShort { .. })
-                ));
-                cl512.reseed_unchecked(&rseed, &alpha).unwrap();
-            }
-            lc512.seed(&rseed, &alpha).unwrap();
+            steps.push((true, rseed, alpha, 0));
         } else {
-            // Single-chunk generate (`1 <= |dest| <= maxout`)
             let raw_len = cur.next_u16() as usize;
-            let len256 = 1 + (raw_len % Xdrbg256::max_chunk_len()); // 1..=344
-            let len512 = 1 + (raw_len % Xdrbg512::max_chunk_len()); // 1..=304
-
-            let mut out_cl256 = vec![0u8; len256];
-            let mut out_lc256 = vec![0u8; len256];
-            cl256.generate(&mut out_cl256, &alpha).unwrap();
-            lc256.generate(&mut out_lc256, &alpha).unwrap();
-            assert_eq!(
-                out_cl256, out_lc256,
-                "Xdrbg256 single-chunk generate mismatch"
-            );
-
-            let mut out_cl512 = vec![0u8; len512];
-            let mut out_lc512 = vec![0u8; len512];
-            cl512.generate(&mut out_cl512, &alpha).unwrap();
-            lc512.generate(&mut out_lc512, &alpha).unwrap();
-            assert_eq!(
-                out_cl512, out_lc512,
-                "Xdrbg512 single-chunk generate mismatch"
-            );
+            steps.push((false, Vec::new(), alpha, raw_len));
         }
-
         if cur.is_empty() {
             break;
         }
     }
 
-    // Verify internal state `V` parity via one final full-chunk public squeeze (`alpha = b""`).
-    let mut fin_cl256 = [0u8; 64];
-    let mut fin_lc256 = [0u8; 64];
-    cl256.generate(&mut fin_cl256, &[]).unwrap();
-    lc256.generate(&mut fin_lc256, &[]).unwrap();
-    assert_eq!(
-        fin_cl256, fin_lc256,
-        "Xdrbg256 post-transcript state V mismatch"
+    run_single_chunk_transcript(
+        Xdrbg256::new_unseeded(),
+        LcXdrbg256::new_unseeded(),
+        &init_seed,
+        &init_alpha,
+        &steps,
     );
+    run_single_chunk_transcript(
+        Xdrbg512::new_unseeded(),
+        LcXdrbg512::new_unseeded(),
+        &init_seed,
+        &init_alpha,
+        &steps,
+    );
+}
 
-    let mut fin_cl512 = [0u8; 128];
-    let mut fin_lc512 = [0u8; 128];
-    cl512.generate(&mut fin_cl512, &[]).unwrap();
-    lc512.generate(&mut fin_lc512, &[]).unwrap();
+fn run_single_chunk_transcript<
+    const RATE: usize,
+    const STATE_LEN: usize,
+    const MAX_CHUNK: usize,
+    const MIN_INIT: usize,
+    const MIN_RESEED: usize,
+>(
+    mut cl: XdrbgCore<RATE, STATE_LEN, MAX_CHUNK, MIN_INIT, MIN_RESEED>,
+    mut lc: LcXdrbg<STATE_LEN>,
+    init_seed: &[u8],
+    init_alpha: &[u8],
+    steps: &[(bool, Vec<u8>, Vec<u8>, usize)],
+) {
+    let mut probe = [0u8; 16];
     assert_eq!(
-        fin_cl512, fin_lc512,
-        "Xdrbg512 post-transcript state V mismatch"
+        cl.generate(&mut probe, &[]),
+        Err(XdrbgError::NotInstantiated)
+    );
+    assert_eq!(cl.reseed(init_seed, &[]), Err(XdrbgError::NotInstantiated));
+    assert!(lc.generate(&mut probe, &[]).is_err());
+
+    let overlong_alpha = [0xAAu8; MAX_ALPHA_BYTES + 1];
+    assert!(matches!(
+        cl.instantiate_unchecked(init_seed, &overlong_alpha),
+        Err(XdrbgError::AlphaTooLong { .. })
+    ));
+    assert!(lc.seed(init_seed, &overlong_alpha).is_err());
+
+    if init_seed.len() >= MIN_INIT {
+        cl.instantiate(init_seed, init_alpha).unwrap();
+    } else {
+        assert!(matches!(
+            cl.instantiate(init_seed, init_alpha),
+            Err(XdrbgError::SeedTooShort { .. })
+        ));
+        cl.instantiate_unchecked(init_seed, init_alpha).unwrap();
+    }
+    lc.seed(init_seed, init_alpha).unwrap();
+
+    // Post-instantiation overlong alpha must also fail on both `reseed` and `generate`.
+    assert!(matches!(
+        cl.reseed_unchecked(init_seed, &overlong_alpha),
+        Err(XdrbgError::AlphaTooLong { .. })
+    ));
+    assert!(lc.seed(init_seed, &overlong_alpha).is_err());
+    assert!(matches!(
+        cl.generate(&mut probe, &overlong_alpha),
+        Err(XdrbgError::AlphaTooLong { .. })
+    ));
+    assert!(lc.generate(&mut probe, &overlong_alpha).is_err());
+
+    for (is_reseed, rseed, alpha, raw_len) in steps {
+        if *is_reseed {
+            if rseed.len() >= MIN_RESEED {
+                cl.reseed(rseed, alpha).unwrap();
+            } else {
+                assert!(matches!(
+                    cl.reseed(rseed, alpha),
+                    Err(XdrbgError::SeedTooShort { .. })
+                ));
+                cl.reseed_unchecked(rseed, alpha).unwrap();
+            }
+            lc.seed(rseed, alpha).unwrap();
+        } else {
+            let out_len = 1 + (*raw_len % MAX_CHUNK);
+            let mut out_cl = vec![0u8; out_len];
+            let mut out_lc = vec![0u8; out_len];
+            cl.generate(&mut out_cl, alpha).unwrap();
+            lc.generate(&mut out_lc, alpha).unwrap();
+            assert_eq!(
+                out_cl, out_lc,
+                "single-chunk generate mismatch (|V|={STATE_LEN})"
+            );
+        }
+    }
+
+    // `XdrbgCore::v` is private by design; verify post-transcript state equivalence via a
+    // subsequent `STATE_LEN`-byte squeeze (`alpha = b""`).
+    let mut fin_cl = [0u8; STATE_LEN];
+    let mut fin_lc = [0u8; STATE_LEN];
+    cl.generate(&mut fin_cl, &[]).unwrap();
+    lc.generate(&mut fin_lc, &[]).unwrap();
+    assert_eq!(
+        fin_cl, fin_lc,
+        "post-transcript follow-up output mismatch (|V|={STATE_LEN})"
     );
 }
 
 /// Target 3 (`xdrbg_multichunk_alpha`):
 /// Explicitly characterizes multi-chunk `generate` (`|dest| > maxout`) between `clathrate-core`
 /// and C `leancrypto` for both `Xdrbg256` (`maxout = 344`) and `Xdrbg512` (`maxout = 304`):
-/// - When `|alpha| == 0`: exact byte-for-byte output and post-call state `V` parity across all chunks.
+/// - When `|alpha| == 0`: exact byte-for-byte output parity across all chunks and identical
+///   subsequent draws (`generate(&mut probe, b"")`).
 /// - When `1 <= |alpha| <= 84`:
 ///   1. Exact byte-for-byte match on chunk `0` (`[..maxout]`),
-///   2. Exact byte-for-byte match between `clathrate.generate(dest, alpha)` and decomposed C
-///      `leancrypto` calls `(chunk_0, alpha)` followed by `(chunk_i, b"")`,
-///   3. Exact byte-for-byte match between C `leancrypto` `lc_rng_generate(dest, alpha)` and
-///      decomposed `clathrate` calls repeating `(chunk_i, alpha)` on every sub-chunk, and
-///   4. Guaranteed divergence of post-call internal state `V` (`|V| >= 512` bits).
+///   2. Exact byte-for-byte match (and follow-up draw parity) between `clathrate.generate(dest, alpha)`
+///      and decomposed C `leancrypto` calls `(chunk_0, alpha)` followed by `(chunk_i, b"")`,
+///   3. Exact byte-for-byte match (and follow-up draw parity) between C `leancrypto`
+///      `lc_rng_generate(dest, alpha)` and decomposed `clathrate` calls repeating `(chunk_i, alpha)`
+///      on every sub-chunk, and
+///   4. Divergence between C `leancrypto` `state->v` (`export_v`) and post-call follow-up draws
+///      across the two multi-chunk conventions.
 pub fn fuzz_xdrbg_multichunk_alpha(data: &[u8]) {
     let mut cur = ByteCursor::new(data);
     let seed_len = 96 + ((cur.next_u8() as usize) % 128);
@@ -559,155 +546,109 @@ pub fn fuzz_xdrbg_multichunk_alpha(data: &[u8]) {
     let init_alpha = cur.take_padded(init_alpha_len);
     let alpha = cur.take_padded(non_empty_alpha_len);
 
-    // --- XDRBG-256 (maxout = 344 B) ---
-    let max256 = Xdrbg256::max_chunk_len();
-    let dest_len_256 = max256 + extra_bytes;
+    check_multichunk_alpha_variant(
+        Xdrbg256::new_unseeded,
+        LcXdrbg256::new_unseeded,
+        &seed,
+        &init_alpha,
+        &alpha,
+        extra_bytes,
+    );
+    check_multichunk_alpha_variant(
+        Xdrbg512::new_unseeded,
+        LcXdrbg512::new_unseeded,
+        &seed,
+        &init_alpha,
+        &alpha,
+        extra_bytes,
+    );
+}
 
-    // Case A (256): |alpha| == 0 -> exact multi-chunk output & post-call state V match
+fn check_multichunk_alpha_variant<
+    const RATE: usize,
+    const STATE_LEN: usize,
+    const MAX_CHUNK: usize,
+    const MIN_INIT: usize,
+    const MIN_RESEED: usize,
+>(
+    make_cl: fn() -> XdrbgCore<RATE, STATE_LEN, MAX_CHUNK, MIN_INIT, MIN_RESEED>,
+    make_lc: fn() -> LcXdrbg<STATE_LEN>,
+    seed: &[u8],
+    init_alpha: &[u8],
+    alpha: &[u8],
+    extra_bytes: usize,
+) {
+    let dest_len = MAX_CHUNK + extra_bytes;
+
+    // Case A: |alpha| == 0 -> exact multi-chunk output & subsequent-draw parity
     {
-        let mut cl = Xdrbg256::new_unseeded();
-        let mut lc = LcXdrbg256::new_unseeded();
-        cl.instantiate(&seed, &init_alpha).unwrap();
-        lc.seed(&seed, &init_alpha).unwrap();
+        let mut cl = make_cl();
+        let mut lc = make_lc();
+        cl.instantiate(seed, init_alpha).unwrap();
+        lc.seed(seed, init_alpha).unwrap();
 
-        let mut out_cl = vec![0u8; dest_len_256];
-        let mut out_lc = vec![0u8; dest_len_256];
+        let mut out_cl = vec![0u8; dest_len];
+        let mut out_lc = vec![0u8; dest_len];
         cl.generate(&mut out_cl, &[]).unwrap();
         lc.generate(&mut out_lc, &[]).unwrap();
-        assert_eq!(out_cl, out_lc, "Xdrbg256 multi-chunk empty-alpha mismatch");
+        assert_eq!(
+            out_cl, out_lc,
+            "multi-chunk empty-alpha mismatch (|V|={STATE_LEN})"
+        );
 
-        let mut next_cl = [0u8; 64];
-        let mut next_lc = [0u8; 64];
+        let mut next_cl = [0u8; STATE_LEN];
+        let mut next_lc = [0u8; STATE_LEN];
         cl.generate(&mut next_cl, &[]).unwrap();
         lc.generate(&mut next_lc, &[]).unwrap();
         assert_eq!(
             next_cl, next_lc,
-            "Xdrbg256 post-multi-chunk empty-alpha state mismatch"
+            "post-multi-chunk empty-alpha follow-up mismatch (|V|={STATE_LEN})"
         );
     }
 
-    // Case B (256): 1 <= |alpha| <= 84 -> chunk 0 matches, continuation follows documented decomposition
+    // Case B: 1 <= |alpha| <= 84 -> chunk 0 matches; continuation follows documented decomposition
     {
-        let mut cl_mono = Xdrbg256::new_unseeded();
-        let mut cl_rep = Xdrbg256::new_unseeded();
-        let mut lc_mono = LcXdrbg256::new_unseeded();
-        let mut lc_chunk0_only = LcXdrbg256::new_unseeded();
+        let mut cl_mono = make_cl();
+        let mut cl_rep = make_cl();
+        let mut lc_mono = make_lc();
+        let mut lc_chunk0_only = make_lc();
 
-        cl_mono.instantiate(&seed, &init_alpha).unwrap();
-        cl_rep.instantiate(&seed, &init_alpha).unwrap();
-        lc_mono.seed(&seed, &init_alpha).unwrap();
-        lc_chunk0_only.seed(&seed, &init_alpha).unwrap();
+        cl_mono.instantiate(seed, init_alpha).unwrap();
+        cl_rep.instantiate(seed, init_alpha).unwrap();
+        lc_mono.seed(seed, init_alpha).unwrap();
+        lc_chunk0_only.seed(seed, init_alpha).unwrap();
 
-        let mut out_cl_mono = vec![0u8; dest_len_256];
-        let mut out_lc_mono = vec![0u8; dest_len_256];
-        cl_mono.generate(&mut out_cl_mono, &alpha).unwrap();
-        lc_mono.generate(&mut out_lc_mono, &alpha).unwrap();
+        let mut out_cl_mono = vec![0u8; dest_len];
+        let mut out_lc_mono = vec![0u8; dest_len];
+        cl_mono.generate(&mut out_cl_mono, alpha).unwrap();
+        lc_mono.generate(&mut out_lc_mono, alpha).unwrap();
 
-        let mut out_lc_chunk0_only = vec![0u8; dest_len_256];
-        for (idx, chunk) in out_lc_chunk0_only.chunks_mut(max256).enumerate() {
-            let ca = if idx == 0 { &alpha[..] } else { &[] };
+        let mut out_lc_chunk0_only = vec![0u8; dest_len];
+        for (idx, chunk) in out_lc_chunk0_only.chunks_mut(MAX_CHUNK).enumerate() {
+            let ca = if idx == 0 { alpha } else { &[] };
             lc_chunk0_only.generate(chunk, ca).unwrap();
         }
 
-        let mut out_cl_rep = vec![0u8; dest_len_256];
-        for chunk in out_cl_rep.chunks_mut(max256) {
-            cl_rep.generate(chunk, &alpha).unwrap();
+        let mut out_cl_rep = vec![0u8; dest_len];
+        for chunk in out_cl_rep.chunks_mut(MAX_CHUNK) {
+            cl_rep.generate(chunk, alpha).unwrap();
         }
 
-        // 1. Chunk 0 matches identically
-        assert_eq!(&out_cl_mono[..max256], &out_lc_mono[..max256]);
-        // 2. Clathrate monolithic == leancrypto with alpha on chunk 0 and "" on chunks >= 1
+        assert_eq!(&out_cl_mono[..MAX_CHUNK], &out_lc_mono[..MAX_CHUNK]);
         assert_eq!(out_cl_mono, out_lc_chunk0_only);
-        // 3. leancrypto monolithic == Clathrate with alpha repeated on every chunk
         assert_eq!(out_lc_mono, out_cl_rep);
-        // 4. Post-call states match their respective decompositions and diverge between conventions
+
         let v_lc_mono = lc_mono.export_v().unwrap();
         let v_lc_c0 = lc_chunk0_only.export_v().unwrap();
         assert_ne!(
             v_lc_mono, v_lc_c0,
-            "non-empty alpha continuation must diverge in V"
+            "C leancrypto V must diverge across conventions"
         );
 
-        let mut p_cl_mono = [0u8; 64];
-        let mut p_lc_c0 = [0u8; 64];
-        let mut p_cl_rep = [0u8; 64];
-        let mut p_lc_mono = [0u8; 64];
-        cl_mono.generate(&mut p_cl_mono, &[]).unwrap();
-        lc_chunk0_only.generate(&mut p_lc_c0, &[]).unwrap();
-        cl_rep.generate(&mut p_cl_rep, &[]).unwrap();
-        lc_mono.generate(&mut p_lc_mono, &[]).unwrap();
-        assert_eq!(p_cl_mono, p_lc_c0);
-        assert_eq!(p_cl_rep, p_lc_mono);
-        assert_ne!(p_cl_mono, p_lc_mono);
-    }
-
-    // --- XDRBG-512 (maxout = 304 B) ---
-    let max512 = Xdrbg512::max_chunk_len();
-    let dest_len_512 = max512 + extra_bytes;
-
-    // Case A (512): |alpha| == 0 -> exact multi-chunk output & post-call state V match
-    {
-        let mut cl = Xdrbg512::new_unseeded();
-        let mut lc = LcXdrbg512::new_unseeded();
-        cl.instantiate(&seed, &init_alpha).unwrap();
-        lc.seed(&seed, &init_alpha).unwrap();
-
-        let mut out_cl = vec![0u8; dest_len_512];
-        let mut out_lc = vec![0u8; dest_len_512];
-        cl.generate(&mut out_cl, &[]).unwrap();
-        lc.generate(&mut out_lc, &[]).unwrap();
-        assert_eq!(out_cl, out_lc, "Xdrbg512 multi-chunk empty-alpha mismatch");
-
-        let mut next_cl = [0u8; 128];
-        let mut next_lc = [0u8; 128];
-        cl.generate(&mut next_cl, &[]).unwrap();
-        lc.generate(&mut next_lc, &[]).unwrap();
-        assert_eq!(
-            next_cl, next_lc,
-            "Xdrbg512 post-multi-chunk empty-alpha state mismatch"
-        );
-    }
-
-    // Case B (512): 1 <= |alpha| <= 84 -> chunk 0 matches, continuation follows documented decomposition
-    {
-        let mut cl_mono = Xdrbg512::new_unseeded();
-        let mut cl_rep = Xdrbg512::new_unseeded();
-        let mut lc_mono = LcXdrbg512::new_unseeded();
-        let mut lc_chunk0_only = LcXdrbg512::new_unseeded();
-
-        cl_mono.instantiate(&seed, &init_alpha).unwrap();
-        cl_rep.instantiate(&seed, &init_alpha).unwrap();
-        lc_mono.seed(&seed, &init_alpha).unwrap();
-        lc_chunk0_only.seed(&seed, &init_alpha).unwrap();
-
-        let mut out_cl_mono = vec![0u8; dest_len_512];
-        let mut out_lc_mono = vec![0u8; dest_len_512];
-        cl_mono.generate(&mut out_cl_mono, &alpha).unwrap();
-        lc_mono.generate(&mut out_lc_mono, &alpha).unwrap();
-
-        let mut out_lc_chunk0_only = vec![0u8; dest_len_512];
-        for (idx, chunk) in out_lc_chunk0_only.chunks_mut(max512).enumerate() {
-            let ca = if idx == 0 { &alpha[..] } else { &[] };
-            lc_chunk0_only.generate(chunk, ca).unwrap();
-        }
-
-        let mut out_cl_rep = vec![0u8; dest_len_512];
-        for chunk in out_cl_rep.chunks_mut(max512) {
-            cl_rep.generate(chunk, &alpha).unwrap();
-        }
-
-        assert_eq!(&out_cl_mono[..max512], &out_lc_mono[..max512]);
-        assert_eq!(out_cl_mono, out_lc_chunk0_only);
-        assert_eq!(out_lc_mono, out_cl_rep);
-
-        let v_lc_mono = lc_mono.export_v().unwrap();
-        let v_lc_c0 = lc_chunk0_only.export_v().unwrap();
-        assert_ne!(v_lc_mono, v_lc_c0);
-
-        let mut p_cl_mono = [0u8; 128];
-        let mut p_lc_c0 = [0u8; 128];
-        let mut p_cl_rep = [0u8; 128];
-        let mut p_lc_mono = [0u8; 128];
+        let mut p_cl_mono = [0u8; STATE_LEN];
+        let mut p_lc_c0 = [0u8; STATE_LEN];
+        let mut p_cl_rep = [0u8; STATE_LEN];
+        let mut p_lc_mono = [0u8; STATE_LEN];
         cl_mono.generate(&mut p_cl_mono, &[]).unwrap();
         lc_chunk0_only.generate(&mut p_lc_c0, &[]).unwrap();
         cl_rep.generate(&mut p_cl_rep, &[]).unwrap();
