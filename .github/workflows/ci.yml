@@ -55,6 +55,61 @@ jobs:
           done
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 
+  linux-arm64:
+    name: Test & Lint (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Record native ARM64 host & Rust target and verify C/C++ sanitizer toolchain
+        run: |
+          ARCH="$(uname -m)"
+          HOST_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
+          echo "Host uname: $(uname -srmo)"
+          echo "Host page size: $(getconf PAGESIZE) bytes"
+          echo "Rust host triple: $HOST_TRIPLE"
+          rustc -vV
+          python3 --version
+          if [ "$ARCH" != "aarch64" ] || [ "$HOST_TRIPLE" != "aarch64-unknown-linux-gnu" ]; then
+            echo "error: expected native aarch64-unknown-linux-gnu host, got arch=$ARCH host=$HOST_TRIPLE" >&2
+            exit 1
+          fi
+          CPU_FEATURES="$(awk -F: '/^Features/ { print $2; exit }' /proc/cpuinfo || true)"
+          echo "CPU /proc/cpuinfo Features:$CPU_FEATURES"
+          if printf '%s\n' "$CPU_FEATURES" | grep -qw rng; then
+            echo "ARMv8.5 FEAT_RNG (RNDRRS): advertised by guest vCPU"
+          else
+            echo "ARMv8.5 FEAT_RNG (RNDRRS): not advertised by guest vCPU (CpuHwRngSource fail-closed path active; hardware matrix tracked in #24)"
+          fi
+          echo "Explicit Linux ARM64 job scope notes:"
+          echo "  - valgrind_timecop_conditioning runs in non-Valgrind smoke mode (Valgrind Memcheck runs in x86_64 job)"
+          echo "  - vmgenid_snapshot_probe runs host token checks + 17 offline regressions (live QEMU q35/SeaBIOS vmgenid runs in x86_64 job)"
+          probe_dir="$(mktemp -d)"
+          printf 'int main() { return 0; }\n' > "$probe_dir/probe.cpp"
+          if ! command -v cc >/dev/null 2>&1 || ! command -v c++ >/dev/null 2>&1 || \
+             ! c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential
+          fi
+          c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe"
+          "$probe_dir/probe"
+          rm -rf "$probe_dir"
+      - name: Clippy (-D warnings)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C11 & C++17/20 ABI)
+        run: cargo test --locked --workspace -- --nocapture
+      - name: Release, standalone no-default-features, docs examples & C leancrypto differential
+        run: |
+          cargo test --locked --workspace --release
+          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+            cargo test --locked -p "$crate" --no-default-features || exit 1
+          done
+          bash tools/check_examples.sh
+          cargo test --manifest-path fuzz/Cargo.toml --locked --release
+
   msrv:
     name: MSRV (Rust 1.87.0)
     runs-on: ubuntu-latest
