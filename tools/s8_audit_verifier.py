@@ -173,6 +173,17 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
+    "fuzz/.gitignore": "21304d2b6a51ad716ebfcf0def767875b3b8b49ccb1d6a53a3a3eb90e954042c",
+    "fuzz/Cargo.lock": "e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1",
+    "fuzz/Cargo.toml": "f654966ed4e229260081539b484c3fcfaa55675a93cc145a1fe0efd30b680a23",
+    "fuzz/build.rs": "d823352c05ac590384c3019b160fe647d928ab1236bd4aa23c3b551f727e51d8",
+    "fuzz/c_shim/lc_diff_shim.c": "373ab665c7db0173207a6210ae7b84454a55406c4d912ac7f41bd556dedaa780",
+    "fuzz/c_shim/lc_diff_shim.h": "2cbc52c984b231b835604b9e48fc5571a276ca84cb9efcb8c5c6008b116da938",
+    "fuzz/fuzz_targets/sponges_chunked.rs": "2c8bb2f4f92866a41ff48456cbca046e9083fc22d0bf3a2ca3db4bb2c8456472",
+    "fuzz/fuzz_targets/xdrbg_multichunk_alpha.rs": "a43e10fc518c50b588e280fbbdd28bf9a09088cc3af2ab5cca3db29cca63d60c",
+    "fuzz/fuzz_targets/xdrbg_single_chunk.rs": "5752e0251f051e955b2b90748506324e620182820613acf93c857d168e5c6d87",
+    "fuzz/src/lib.rs": "5a08d4f61668667a08f90efcce04805664e503d00cfce39fd27925f87208f204",
+    "fuzz/tests/differential_conformance.rs": "81c7f01f942605a8f4a728a36e1e8c71d6be706ea3fea1b6d80814ed19fc6a18",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
 }
 NOTICE_PINS = {
@@ -213,7 +224,7 @@ def _collect_workspace_files(repo_root: Path) -> list[str]:
             continue
         rel = p.relative_to(repo_root).as_posix()
         if (
-            rel.startswith(("target/", ".git/"))
+            rel.startswith(("target/", ".git/", "fuzz/target/", "fuzz/corpus/", "fuzz/artifacts/"))
             or "/__pycache__/" in f"/{rel}"
             or rel.endswith(".pyc")
             or rel.endswith(".DS_Store")

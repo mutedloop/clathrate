@@ -1,0 +1,49 @@
+[package]
+name = "clathrate-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.87"
+license = "Apache-2.0"
+publish = false
+description = "Out-of-workspace differential fuzzing and conformance harness against C leancrypto"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Standalone workspace so root Cargo.toml and Cargo.lock remain untouched.
+[workspace]
+
+[lib]
+name = "clathrate_fuzz"
+path = "src/lib.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sponges_chunked"
+path = "fuzz_targets/sponges_chunked.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xdrbg_single_chunk"
+path = "fuzz_targets/xdrbg_single_chunk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xdrbg_multichunk_alpha"
+path = "fuzz_targets/xdrbg_multichunk_alpha.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+clathrate-core = { path = "../clathrate-core" }
+libfuzzer-sys = "0.4"
+
+[build-dependencies]
+cc = "1"

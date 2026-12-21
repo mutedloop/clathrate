@@ -35,18 +35,20 @@ default trait integration. This does not turn the system crate into `no_std`.
 
 | Target | Available evidence | What remains unverified |
 | --- | --- | --- |
-| macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests); `keccak_f1600` release disassembly audit | Other hardware, OS versions and silicon side-channel measurements |
-| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` & `aarch64` `keccak_f1600` disassembly audit) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
+| macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests); `keccak_f1600` release disassembly audit; C `leancrypto` differential + `libFuzzer` harness | Other hardware, OS versions and silicon side-channel measurements |
+| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` & `aarch64` `keccak_f1600` disassembly audit, C `leancrypto` differential + `libFuzzer` campaigns) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
 | Windows x86_64 | Windows MSVC CI (Clippy, `65` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
 | WASI Preview 2 | Ubuntu CI workspace Clippy cross-check | WASI runtime behavior |
 | Browser WASM | Ubuntu CI Clippy cross-check with `wasm-js` | Browser integration and runtime behavior |
 | Cortex-M4F | Ubuntu CI core Clippy cross-check and `thumbv7em-none-eabihf` `keccak_f1600` release disassembly audit | Actual device execution, source quality, hardware timing and lifecycle |
 
 The [CI workflow](../.github/workflows/ci.yml) runs these automated checks on
-Linux, macOS and Windows GitHub-hosted runners. CI execution does not establish
-physical entropy, live VM snapshot recovery or multi-architecture hardware
-qualification; see the [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md)
-and [security limits](security.md).
+Linux, macOS and Windows GitHub-hosted runners, alongside the isolated
+out-of-workspace [C `leancrypto` differential and `libFuzzer` harness](../fuzz/README.md).
+CI execution does not establish physical entropy, live VM snapshot recovery or
+multi-architecture hardware qualification; see the
+[implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md) and
+[security limits](security.md).
 
 ## Side-channel checks and scope limits
 

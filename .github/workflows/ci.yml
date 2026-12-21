@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -155,3 +159,30 @@ jobs:
           python3 -BOO tools/keccak_asm_audit.py \
             --targets x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu thumbv7em-none-eabihf \
             --json-out target/keccak-asm-audit/summary.json
+
+  leancrypto-differential:
+    name: C leancrypto Differential & Fuzz (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Run isolated fuzz/ Clippy and deterministic C leancrypto differential suite
+        run: |
+          cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
+          cargo +stable test --manifest-path fuzz/Cargo.toml --locked --release -- --nocapture
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly
+      - name: Run bounded libFuzzer + ASan campaigns across all 3 differential targets
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          RUSTFLAGS: -Cpasses=sancov-module -Cllvm-args=-sanitizer-coverage-level=4 -Cllvm-args=-sanitizer-coverage-inline-8bit-counters -Cllvm-args=-sanitizer-coverage-pc-table -Cllvm-args=-sanitizer-coverage-trace-compares -Zsanitizer=address
+        run: |
+          for tgt in sponges_chunked xdrbg_single_chunk xdrbg_multichunk_alpha; do
+            mkdir -p "target/fuzz-corpus/$tgt"
+            cargo +nightly build --manifest-path fuzz/Cargo.toml --locked --release --target x86_64-unknown-linux-gnu --bin "$tgt"
+            "./fuzz/target/x86_64-unknown-linux-gnu/release/$tgt" "target/fuzz-corpus/$tgt" -runs=10000
+          done
