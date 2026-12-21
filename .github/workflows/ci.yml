@@ -37,6 +37,7 @@ jobs:
         run: |
           bash tools/check_examples.sh
           python3 -BOO tools/s8_audit_verifier.py --self-test
+          python3 -BOO tools/keccak_asm_audit.py --self-test
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)
@@ -108,7 +109,7 @@ jobs:
           toolchain: stable
       - name: Install Valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
-      - name: Build staticlib (release) and run Timecop secret-poisoning check
+      - name: Build staticlib (release) and run C ABI + Rust conditioning Timecop checks
         run: |
           cargo build --locked -p clathrate-ffi --release
           cc -std=c11 -O2 -Wall -Wextra -Werror \
@@ -117,4 +118,35 @@ jobs:
             target/release/libclathrate.a \
             -lpthread -ldl -lm \
             -o target/release/timecop_bin
-          valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 ./target/release/timecop_bin
+          CLATHRATE_REQUIRE_VALGRIND=1 \
+            valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 ./target/release/timecop_bin
+
+          cc -std=c11 -O2 -Wall -Wextra -Werror \
+            -DCLATHRATE_TIMECOP_HOOKS_ONLY \
+            -I clathrate-ffi/include \
+            -c clathrate-ffi/tests/valgrind_timecop.c \
+            -o target/release/valgrind_hooks.o
+          COND_TIMECOP_BIN="$(cargo rustc --locked --message-format=json \
+            -p clathrate-ffi --test valgrind_timecop_conditioning --release -- \
+            --cfg clathrate_valgrind_timecop \
+            -C link-arg="$PWD/target/release/valgrind_hooks.o" \
+            | python3 -c 'import sys, json; print([m["executable"] for l in sys.stdin if (m:=json.loads(l)).get("reason")=="compiler-artifact" and m.get("executable")][-1])')"
+          CLATHRATE_REQUIRE_VALGRIND=1 \
+            valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 "$COND_TIMECOP_BIN" --test-threads=1
+
+  keccak-asm-audit:
+    name: Disassembly Audit (x86_64, aarch64, thumbv7em)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, thumbv7em-none-eabihf
+          components: llvm-tools-preview
+      - name: Inspect release keccak_f1600 machine code across x86_64, aarch64, and thumbv7em-none-eabihf
+        run: |
+          python3 -BOO tools/keccak_asm_audit.py --self-test
+          python3 -BOO tools/keccak_asm_audit.py \
+            --targets x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu thumbv7em-none-eabihf \
+            --json-out target/keccak-asm-audit/summary.json

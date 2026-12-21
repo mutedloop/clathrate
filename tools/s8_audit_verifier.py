@@ -167,17 +167,20 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-ffi/include/clathrate.h": "6b65104d1215e1da9c7bd2fc020d93a3c638bba6240093105e250cd3c5fa9193",
     "clathrate-ffi/tests/c_abi_smoke.rs": "9bc6db924ecfa378b72880796383a5de4c1257798fb22df90102dd2bb99ef193",
     "clathrate-ffi/tests/ffi_lifecycle_and_cpp_abi.rs": "91c776e553c030d4bd6353e3f04e370a43e439e6774a0ef99892502a5e766dc7",
+    "clathrate-ffi/tests/valgrind_timecop.c": "fb5dd25704963ac113d5c936c5d3f80a423d4267f36aaeeca6b7fcb80f801cf2",
+    "clathrate-ffi/tests/valgrind_timecop_conditioning.rs": "24e9ed9afa1107e6d9af3ca0fefaa545c7777e1204ad0754ef78aa017ac335c7",
     "clathrate-sys/Cargo.toml": "e80706cdd11228313e3ed24bbd81cc6966e11d4de9d65c004529aef376d2aa04",
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
+    "tools/keccak_asm_audit.py": "b693f8f9d728ea5a14b683142a646a6892ed48a54d3d95c5e4582f8389f619db",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",
     "THIRD_PARTY_NOTICES.md": "210b7f6022261e5859974af040dc18c9ecf251d11537ac31a8765b2650c84e5e",
 }
 S8_SELFTEST_COUNT = 32
-SELFTEST_COUNT = S8_SELFTEST_COUNT + 9
+SELFTEST_COUNT = S8_SELFTEST_COUNT + 10
 FINAL_SIGNOFF_STEPS: tuple[str, str, str, str] = (
     "s8_verifier_check",
     "s8_verifier_selftest",
@@ -278,18 +281,18 @@ def _verify_public_inventory(repo_root: Path, snapshot: str, *, refresh: bool = 
                 raise RuntimeError(f"unexpected non-documentation file: {name}")
             seen_files.add(name)
             continue
-        if name not in original and not name.endswith(".md") and name not in {
-            S8_MANIFEST,
-            "tools/check_examples.sh",
-            "NOTICE",
-        }:
+        if (
+            name not in original
+            and not name.endswith(".md")
+            and name not in ({S8_MANIFEST, "tools/check_examples.sh", "NOTICE"} | DOCUMENTED_SOURCE_PINS.keys())
+        ):
             raise RuntimeError(f"unexpected non-documentation file: {name}")
         data = (repo_root / name).read_bytes()
         current[name] = _sha256_bytes(data)
         seen_files.add(name)
         body = _source_before_attribution(name, data)
-        if name in original and name not in PUBLIC_REVISIONS:
-            if _sha256_bytes(body) != DOCUMENTED_SOURCE_PINS.get(name, original[name]):
+        if (name in original or name in DOCUMENTED_SOURCE_PINS) and name not in PUBLIC_REVISIONS:
+            if _sha256_bytes(body) != DOCUMENTED_SOURCE_PINS.get(name, original.get(name, "")):
                 raise RuntimeError(f"historical S8 file mismatch: {name}")
     missing = original.keys() - seen_files
     if missing:
@@ -2071,6 +2074,16 @@ def run_self_tests(real_repo: Path) -> None:
         _expect_raises(
             lambda: verify_crate_packaging(unpub),
             "workspace crate clathrate-core must set publish = false",
+        )
+
+        # 42. Tampering with a pinned post-S8 tool/test file must fail closed even on public inventory refresh.
+        pin_drift = base / "pin_drift"
+        shutil.copytree(ok_repo, pin_drift)
+        asm_tool = pin_drift / "tools/keccak_asm_audit.py"
+        asm_tool.write_text(asm_tool.read_text() + "\n# unreviewed edit\n")
+        _expect_raises(
+            lambda: _verify_public_inventory(pin_drift, m50_txt, refresh=True),
+            "historical S8 file mismatch: tools/keccak_asm_audit.py",
         )
 
     print(
