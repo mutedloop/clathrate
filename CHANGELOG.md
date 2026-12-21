@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Extended Valgrind Memcheck Timecop secret-poisoning checks (`valgrind_timecop.c`
+  and `valgrind_timecop_conditioning.rs`) to `Sha3_512`, `EntropyAccumulator`
+  raw source frames, `Xdrbg256`/`Xdrbg512` `instantiate` + `reseed` + `generate`,
+  and vaulted `ClathrateRbg*` engines, and added cross-target `keccak_f1600`
+  release disassembly auditing (`tools/keccak_asm_audit.py`) across `x86_64`,
+  `aarch64`, and `thumbv7em-none-eabihf` (`#7`).
 - Added native Windows MSVC (`cl.exe`) C11, C++17, and C++20 `staticlib` and
   `cdylib` (`clathrate.dll`) ABI consumer tests in `clathrate-ffi` (`#4`).
 - Hardened repository maintenance (`S9`): decoupled `.github/` workflow updates

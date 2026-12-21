@@ -34,6 +34,10 @@ OS. Health checks are not evidence of independence.
 XDRBG-256 uses SHAKE256. XDRBG-512 uses a nonstandard SHAKE512 variant.
 Use of FIPS 202 primitives does not make either generator SP 800-90A approved
 or the module FIPS 140-3 validated. Statistical tests do not prove security.
+Automated Valgrind Timecop and `keccak_f1600` disassembly checks apply only to
+the inspected `rustc` / `LLVM` version and targets and do not establish
+hardware microarchitectural, power, or electromagnetic side-channel resistance;
+see [side-channel checks and scope limits](reference.md#side-channel-checks-and-scope-limits).
 Independent cryptographic and compiled-code review are outstanding.
 
 See [open release gates](AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary)

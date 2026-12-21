@@ -35,15 +35,82 @@ default trait integration. This does not turn the system crate into `no_std`.
 
 | Target | Available evidence | What remains unverified |
 | --- | --- | --- |
-| macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests) | Other hardware and OS versions |
-| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, Valgrind Timecop) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
-| Windows x86_64 | Windows MSVC CI (Clippy, `61` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
+| macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests); `keccak_f1600` release disassembly audit | Other hardware, OS versions and silicon side-channel measurements |
+| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` & `aarch64` `keccak_f1600` disassembly audit) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
+| Windows x86_64 | Windows MSVC CI (Clippy, `65` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
 | WASI Preview 2 | Ubuntu CI workspace Clippy cross-check | WASI runtime behavior |
 | Browser WASM | Ubuntu CI Clippy cross-check with `wasm-js` | Browser integration and runtime behavior |
-| Cortex-M4F | Ubuntu CI core Clippy cross-check | Actual device execution, source quality and lifecycle |
+| Cortex-M4F | Ubuntu CI core Clippy cross-check and `thumbv7em-none-eabihf` `keccak_f1600` release disassembly audit | Actual device execution, source quality, hardware timing and lifecycle |
 
 The [CI workflow](../.github/workflows/ci.yml) runs these automated checks on
 Linux, macOS and Windows GitHub-hosted runners. CI execution does not establish
 physical entropy, live VM snapshot recovery or multi-architecture hardware
 qualification; see the [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md)
 and [security limits](security.md).
+
+## Side-channel checks and scope limits
+
+Two automated checks cover `SIDE-01` in [CI](../.github/workflows/ci.yml):
+
+1. **Valgrind Memcheck secret-taint ("Timecop") on Linux `x86_64`**:
+   - [valgrind_timecop.c](../clathrate-ffi/tests/valgrind_timecop.c) poisons
+     84-byte `alpha` inputs (`VALGRIND_MAKE_MEM_UNDEFINED`) across C ABI handle
+     `reseed`, multi-chunk `generate`, `generate_pr`, `u64`/`f64_01`, global
+     pool `fill_with_alpha`/`fill_pr`, and tainted `clathrate_free` zeroization.
+   - [valgrind_timecop_conditioning.rs](../clathrate-ffi/tests/valgrind_timecop_conditioning.rs)
+     poisons raw entropy frames entering `Sha3_512`, `EntropyAccumulator`
+     (`64 B` single-block and `128 B` two-block counter-mode conditioning),
+     `Xdrbg256`/`Xdrbg512` `instantiate` + `reseed` + `generate`, and vaulted
+     `ClathrateRbg256`/`ClathrateRbg512` engines under
+     `valgrind --tool=memcheck --track-origins=yes --error-exitcode=1`.
+   - **Documented declassification boundary**: `PoisonedRawSeedSource` runs
+     `EntropyAccumulator` and `Xdrbg*` with zero declassification. In the
+     end-to-end `MonitoredSource` path (`DeclassifiedHealthMonitoredSource`),
+     raw samples are explicitly declassified **only** across `Sp90bHealthMonitor`
+     because NIST SP 800-90B `RCT` (`sample == last_sample`) and `APT`
+     (`sample == anchor`) intentionally branch on consecutive raw-sample
+     equality to report public health/quarantine faults, and validated batches
+     are immediately re-poisoned before `EntropyAccumulator` absorption. Bounded
+     integer sampling (`sample_uniform_*`) remains excluded from secret-output
+     branch checks because Lemire's rejection loop count depends on rejected
+     draws against public bounds.
+2. **Cross-target `keccak_f1600` release disassembly inspection**:
+   - [keccak_asm_audit.py](../tools/keccak_asm_audit.py) compiles
+     `clathrate-core` (`--release`, `-C codegen-units=1`, `--emit=obj`) and
+     inspects the `keccak_f1600` symbol with `llvm-objdump` across
+     `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, and
+     `thumbv7em-none-eabihf` for unexpected conditional branches, calls/tables,
+     and secret-indexed memory operands or shift counts:
+
+```sh
+rustup component add llvm-tools-preview
+rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu thumbv7em-none-eabihf
+python3 -BOO tools/keccak_asm_audit.py --self-test
+python3 -BOO tools/keccak_asm_audit.py
+
+# Or on a host with `rust-src` installed instead of prebuilt target stdlibs:
+python3 -BOO tools/keccak_asm_audit.py --allow-build-std
+```
+
+### Target and compiler scope limits
+
+- **Toolchain and `LLVM` version specificity**: Emitted machine code is a
+  property of the exact `rustc` / `LLVM` release, target triple, and
+  optimization profile (`--release`). Under current stable `rustc` (`LLVM 23`),
+  `x86_64` and `aarch64` fully unroll `Rho + Pi` (`1` backward `24`-round `RC`
+  loop branch and `0` lane-indexed memory loads), whereas 32-bit Thumb-2
+  (`thumbv7em-none-eabihf`) partially unrolls `Rho + Pi` (`2` public loop
+  back-edges, `.rodata`-indexed `PI[t]`/`RHO[t]` constant loads, and `12`
+  `it ne; movne` register half-swaps predicated on public `RHO[t] & 0x20`).
+  Older toolchains (for example MSRV `rustc 1.87.0` / `LLVM 20`) may leave
+  `Rho + Pi` unrolled with `.rodata` bounds checks; re-run
+  [keccak_asm_audit.py](../tools/keccak_asm_audit.py) whenever changing
+  compilers, flags, or targets.
+- **Not a hardware, microarchitectural, power, or EM proof**: Passing Valgrind
+  Memcheck Timecop and static disassembly checks confirms the absence of
+  secret-dependent branches and secret-indexed memory addresses in inspected
+  binaries, **not** silicon-level constant-time execution. It does not rule out
+  data-dependent instruction latency on cores without constant-time barrel
+  shifters, speculative execution / cache-bank leakage, compiler register spills
+  across calls, differential power analysis (SPA/DPA), or electromagnetic (EM)
+  side channels.
