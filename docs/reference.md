@@ -43,6 +43,7 @@ reconciliation after the frozen S8 baseline, see the
 | Target | Executed runtime evidence | What remains unverified |
 | --- | --- | --- |
 | Linux `x86_64` (`x86_64-unknown-linux-gnu`) | Required Ubuntu CI (`71` debug & release workspace tests, `--no-default-features`, Unix `gcc`/`g++` C11/C++17/C++20 ABI, nightly Rust AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` `keccak_f1600` disassembly audit, C `leancrypto` differential + `libFuzzer` + ASan campaigns, MSRV `1.87.0`, and QEMU `-device vmgenid` `/dev/vmgenid` snapshot-restore harness) | Dedicated `mlock`/`MADV_DONTDUMP`/`MADV_WIPEONFORK` assertions (`#25`), live `RDSEED` hardware compatibility (`#24`), and stock-kernel VM restore without `/dev/vmgenid` (`#15`) |
+| Linux `ARM64` (`aarch64-unknown-linux-gnu`) | GitHub-hosted Ubuntu ARM64 CI (`ubuntu-24.04-arm`, non-blocking while assessing runner pool reliability): asserts native `aarch64` host/target, runs workspace Clippy, `71` debug & release workspace tests (`SYS_getrandom`, `SecurePageBox`, single-threaded `fork()` divergence, `gcc`/`g++` C11/C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.so` ABI consumers), `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; `aarch64` `keccak_f1600` release disassembly also audited in CI | Valgrind Timecop, nightly Rust `-Zsanitizer=address`, and live QEMU `vmgenid` run on `x86_64` only; dedicated Linux page-flag assertions (`#25`), live `FEAT_RNG` (`RNDRRS`) hardware matrix (`#24`), and stock-kernel VM restore (`#15`) |
 | macOS `x86_64` (`x86_64-apple-darwin`) | Required GitHub-hosted Intel macOS CI (`macos-26-intel`: workspace Clippy and `71` native workspace tests including Darwin `getentropy`, `mach_vm_allocate` / `VM_INHERIT_ZERO` single-threaded `fork()` divergence, `mlock`, and Clang C11/C++17/C++20 ABI consumers) | Multi-host hardware qualification and silicon side-channel measurements |
 | macOS `ARM64` (`aarch64-apple-darwin`) | Local native execution on Apple M3 Pro (`Mac15,6`: historical S1–S8 assurance campaign, `71` workspace tests, and deterministic C `leancrypto` differential suite); **not** currently executed in required GitHub-hosted CI | Hosted Apple Silicon CI automation (`#23`), live `FEAT_RNG` (`RNDRRS`) silicon (`#24`), other Apple/ARM64 hosts, and silicon side-channel measurements |
 | Windows `x86_64` (`x86_64-pc-windows-msvc`) | Required Windows MSVC CI (workspace Clippy and `66` native workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and `cl.exe` C11/C++17/C++20 `staticlib` & `clathrate.dll` ABI consumers) | Multi-host hardware qualification and Windows ASan |
@@ -51,15 +52,16 @@ reconciliation after the frozen S8 baseline, see the
 
 | Target | Cross-compiled check in Ubuntu CI | Missing runtime evidence |
 | --- | --- | --- |
-| Linux `ARM64` (`aarch64-unknown-linux-gnu`) | `clathrate-core` `--release` object cross-build for `keccak_f1600` disassembly audit only | Native Linux ARM64 workspace & ABI execution (`#18`) and `FEAT_RNG` silicon (`#24`) |
 | Android (`target_os = "android"`) | Shares `cfg(any(target_os = "linux", target_os = "android"))` source paths in `clathrate-sys` (not cross-compiled in CI) | Android toolchain build and target runtime execution |
 | WASI Preview 2 (`wasm32-wasip2`) | Workspace Clippy cross-check (`cargo clippy --locked --workspace --target wasm32-wasip2`) | Execution inside a WASI Preview 2 runtime (`#21`) |
 | Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) | `clathrate-core` `cargo check` and `clathrate-ffi --features wasm-js` Clippy cross-check | Headless browser runtime & WebCrypto failure-path execution (`#22`) |
 | Cortex-M4F (`thumbv7em-none-eabihf`) | `clathrate-core` `#![no_std]` Clippy cross-check and `keccak_f1600` release disassembly audit | Actual MCU/emulator execution, entropy source integration, hardware timing, and lifecycle |
 
-The [CI workflow](../.github/workflows/ci.yml) enforces all `10` jobs on
-Linux `x86_64`, macOS `x86_64` (`macos-26-intel`) and Windows `x86_64`
-GitHub-hosted runners, alongside the isolated out-of-workspace
+The [CI workflow](../.github/workflows/ci.yml) runs `11` jobs across
+Linux `x86_64`, Linux `ARM64` (`ubuntu-24.04-arm`), macOS `x86_64`
+(`macos-26-intel`) and Windows `x86_64` GitHub-hosted runners (`10` required
+branch-protection checks plus the non-blocking `ubuntu-24.04-arm` job while its
+runner-pool reliability is evaluated), alongside the isolated out-of-workspace
 [C `leancrypto` differential and `libFuzzer` harness](../fuzz/README.md).
 CI execution does not establish physical entropy, stock-kernel VM snapshot
 recovery or multi-architecture hardware qualification; see the

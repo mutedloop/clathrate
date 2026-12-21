@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added native Linux ARM64 (`ubuntu-24.04-arm`, `aarch64-unknown-linux-gnu`) CI
+  coverage executing locked workspace Clippy, debug and release workspace tests
+  (including `SYS_getrandom`, `SecurePageBox`, single-threaded `fork()`, and
+  `gcc`/`g++` C11/C++17/C++20 `staticlib` ASan+UBSan and `libclathrate.so` ABI
+  consumers), `--no-default-features`, documentation examples, and deterministic
+  C `leancrypto` differential checks (`#18`).
 - Added a dated post-S8 assurance status report
   ([`docs/assurance/POST_S8_ASSURANCE_STATUS.md`](docs/assurance/POST_S8_ASSURANCE_STATUS.md))
   reconciling `RB-01`–`RB-05` with `#4`–`#7` and `#15`, and updated
