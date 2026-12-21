@@ -14,7 +14,7 @@ properties for the active Rust/LLVM toolchain:
   2. Conditional-branch & predication policy:
      - Forbids all forward conditional branches (including compiler-inserted `panic_bounds_check`
        branches), `cbz`/`cbnz`/`tbz`/`tbnz`, `x86_64` `cmov*`/`set*`, and `aarch64` `csel*`/`cset*`.
-     - Permits at most `2` backward loop back-edges (`jne`/`jnz` on `x86_64`, `b.ne`/`bne` on
+     - Expects one backward loop edge on 64-bit targets and up to two on Thumb (`jne`/`jnz` on `x86_64`, `b.ne`/`bne` on
        `aarch64`, `bne`/`bne.w` on `thumbv7em-none-eabihf`) corresponding to the public `24`-round
        `RC` counter and, on 32-bit Thumb-2 when LLVM partially unrolls `Rho + Pi`, the public
        `Rho + Pi` loop counter.
@@ -274,7 +274,7 @@ def parse_objdump_disassembly(disasm_text: str) -> list[DisasmInsn]:
     pending_relocs: list[str] = []
 
     insn_re = re.compile(r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,8}[ ]*)+\t(\S+)(?:\t(.*))?$")
-    reloc_re = re.compile(r"^\s*[0-9a-f]+:\s+(\S+.*)$")
+    reloc_re = re.compile(r"^\s*[0-9a-f]+:\s+((?:R_|ARM64_RELOC_|IMAGE_REL_|X86_64_RELOC_).*)$")
 
     def _flush() -> None:
         nonlocal pending_addr, pending_mnem, pending_ops, pending_raw, pending_relocs
@@ -309,6 +309,9 @@ def parse_objdump_disassembly(disasm_text: str) -> list[DisasmInsn]:
             m_r = reloc_re.match(line)
             if m_r:
                 pending_relocs.append(m_r.group(1).strip())
+                continue
+        if re.match(r"^\s*[0-9a-fA-F]+:", line) or line.strip() == "...":
+            raise RuntimeError(f"unparsed disassembly: {line.strip()}")
     _flush()
     return insns
 
@@ -430,9 +433,9 @@ def _audit_x86_64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obje
                 )
             loop_backedges.append(f"0x{ins.addr:x}->0x{tgt:x}")
 
-    if not (1 <= len(loop_backedges) <= 2):
+    if len(loop_backedges) != 1:
         raise RuntimeError(
-            f"[{target_triple}] expected 1..=2 public loop back-edges in keccak_f1600, found {loop_backedges}"
+            f"[{target_triple}] expected one round loop in keccak_f1600, found {loop_backedges}"
         )
     if insns[-1].mnemonic not in ("ret", "retq"):
         raise RuntimeError(f"[{target_triple}] unexpected epilogue instruction: {insns[-1].raw_line}")
@@ -558,7 +561,8 @@ def _audit_x86_64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obje
                         f"[{target_triple}] SECRET-dependent conditional branch at 0x{ins.addr:x}: {ins.raw_line}"
                     )
                 tgt = _parse_branch_target_addr(ins.operands)
-                assert tgt is not None
+                if tgt is None or tgt not in addr_to_idx:
+                    raise RuntimeError(f"invalid loop target: {ins.raw_line}")
                 succs = [addr_to_idx[tgt]] + ([idx + 1] if idx + 1 < len(insns) else [])
                 for s_idx in succs:
                     for rk, rv in regs.items():
@@ -578,6 +582,8 @@ def _audit_x86_64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obje
                         in_flags[s_idx] = joined_f
                         changed = True
                 continue
+            else:
+                raise RuntimeError(f"[{target_triple}] unsupported instruction: {ins.raw_line}")
 
             if idx + 1 < len(insns) and mn not in ("ret", "retq"):
                 s_idx = idx + 1
@@ -629,9 +635,9 @@ def _audit_aarch64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obj
                 )
             loop_backedges.append(f"0x{ins.addr:x}->0x{tgt:x}")
 
-    if not (1 <= len(loop_backedges) <= 2):
+    if len(loop_backedges) != 1:
         raise RuntimeError(
-            f"[{target_triple}] expected 1..=2 public loop back-edges in keccak_f1600, found {loop_backedges}"
+            f"[{target_triple}] expected one round loop in keccak_f1600, found {loop_backedges}"
         )
     if insns[-1].mnemonic != "ret":
         raise RuntimeError(f"[{target_triple}] unexpected epilogue instruction: {insns[-1].raw_line}")
@@ -765,7 +771,8 @@ def _audit_aarch64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obj
                         f"[{target_triple}] SECRET-dependent conditional branch at 0x{ins.addr:x}: {ins.raw_line}"
                     )
                 tgt = _parse_branch_target_addr(ins.operands)
-                assert tgt is not None
+                if tgt is None or tgt not in addr_to_idx:
+                    raise RuntimeError(f"invalid loop target: {ins.raw_line}")
                 for s_idx in [addr_to_idx[tgt]] + ([idx + 1] if idx + 1 < len(insns) else []):
                     for rk, rv in regs.items():
                         prev = in_regs[s_idx].get(rk)
@@ -784,6 +791,8 @@ def _audit_aarch64(insns: list[DisasmInsn], target_triple: str) -> dict[str, obj
                         in_flags[s_idx] = joined_f
                         changed = True
                 continue
+            elif mn != "ret":
+                raise RuntimeError(f"[{target_triple}] unsupported instruction: {ins.raw_line}")
 
             if idx + 1 < len(insns) and mn != "ret":
                 s_idx = idx + 1
@@ -1031,7 +1040,8 @@ def _audit_thumb(insns: list[DisasmInsn], target_triple: str) -> dict[str, objec
                         f"[{target_triple}] SECRET-dependent conditional branch at 0x{ins.addr:x}: {ins.raw_line}"
                     )
                 tgt = _parse_branch_target_addr(ins.operands)
-                assert tgt is not None
+                if tgt is None or tgt not in addr_to_idx:
+                    raise RuntimeError(f"invalid loop target: {ins.raw_line}")
                 for s_idx in [addr_to_idx[tgt]] + ([idx + 1] if idx + 1 < len(insns) else []):
                     for rk, rv in regs.items():
                         prev = in_regs[s_idx].get(rk)
@@ -1055,6 +1065,8 @@ def _audit_thumb(insns: list[DisasmInsn], target_triple: str) -> dict[str, objec
                         in_flags[s_idx] = joined_f
                         changed = True
                 continue
+            else:
+                raise RuntimeError(f"[{target_triple}] unsupported instruction: {ins.raw_line}")
 
             if idx + 1 < len(insns) and not (
                 base_mn == "bx" or (base_mn == "pop" and "pc" in ins.operands.lower())
@@ -1141,7 +1153,8 @@ def run_self_tests() -> None:
     # 1. Positive x86_64 fixture passes
     ok_x86 = _pad_x86(["movq\t(%rdi), %rax", "xorq\t(%rcx,%rdx), %rax", "rolq\t$0x1, %rax", "movq\t%rax, (%rdi)"])
     res_x86 = audit_disassembly_text(ok_x86, "x86_64-unknown-linux-gnu")
-    assert res_x86["loop_backedges"] == [f"0x{parse_objdump_disassembly(ok_x86)[-2].addr:x}->0x10"]
+    if res_x86["loop_backedges"] != [f"0x{parse_objdump_disassembly(ok_x86)[-2].addr:x}->0x10"]:
+        raise RuntimeError("incorrect x86 loop target")
 
     # 2. Negative x86_64: forward conditional branch (`je`) rejected
     _expect_raises(
@@ -1252,7 +1265,8 @@ def run_self_tests() -> None:
         ]
     )
     res_th = audit_disassembly_text(ok_thumb, "thumbv7em-none-eabihf")
-    assert res_th["thumb_public_rho_it_moves"] == 1
+    if res_th["thumb_public_rho_it_moves"] != 1:
+        raise RuntimeError("incorrect Thumb IT count")
 
     # 11. Negative thumbv7em: `it ne` predicated on non-#0x20 comparison rejected
     _expect_raises(
@@ -1281,7 +1295,19 @@ def run_self_tests() -> None:
         "forbidden branch/table/call instruction",
     )
 
-    print("keccak_asm_audit self-test passed: 13 positive/negative x86_64, aarch64 & thumbv7em regressions OK")
+    _expect_raises(
+        lambda: audit_disassembly_text(_pad_x86(["jne\t0x2"]), DEFAULT_TARGETS[0]),
+        "expected one round loop",
+    )
+    _expect_raises(
+        lambda: parse_objdump_disassembly(ok_x86.replace("\tjne\t", "  jne  ")),
+        "unparsed disassembly",
+    )
+    _expect_raises(
+        lambda: audit_disassembly_text(_pad_thumb(["<unknown>"]), DEFAULT_TARGETS[2]),
+        "unsupported instruction",
+    )
+    print("keccak_asm_audit self-test passed: 16 positive/negative x86_64, aarch64 & thumbv7em regressions OK")
 
 
 def main() -> None:
