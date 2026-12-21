@@ -487,14 +487,26 @@ fn verify_pinned_leancrypto_tree(src_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn remove_dir_if_exists(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        fs::remove_dir_all(path)
+            .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn emit_pinned_rerun_triggers(src_root: &Path) {
+    for &(rel, _) in PINNED_SOURCE_DIGESTS {
+        println!("cargo:rerun-if-changed={}", src_root.join(rel).display());
+    }
+}
+
 fn resolve_leancrypto_sources(manifest_dir: &Path) -> Result<PathBuf, String> {
     if let Ok(custom_dir) = env::var("LEANCRYPTO_SRC_DIR") {
         let p = PathBuf::from(&custom_dir);
         verify_pinned_leancrypto_tree(&p)
             .map_err(|e| format!("LEANCRYPTO_SRC_DIR failed pinned revision verification: {e}"))?;
-        for &(rel, _) in PINNED_SOURCE_DIGESTS {
-            println!("cargo:rerun-if-changed={}", p.join(rel).display());
-        }
+        emit_pinned_rerun_triggers(&p);
         return Ok(p);
     }
 
@@ -508,15 +520,14 @@ fn resolve_leancrypto_sources(manifest_dir: &Path) -> Result<PathBuf, String> {
 
     let extracted = cache_base.join(format!("leancrypto-{LEANCRYPTO_COMMIT}"));
     if verify_pinned_leancrypto_tree(&extracted).is_ok() {
+        emit_pinned_rerun_triggers(&extracted);
         return Ok(extracted);
     }
-    if extracted.exists() {
-        let _ = fs::remove_dir_all(&extracted);
-    }
+    remove_dir_if_exists(&extracted)?;
 
     let pid = std::process::id();
     let staging_path = cache_base.join(format!("staging-{pid}"));
-    let _ = fs::remove_dir_all(&staging_path);
+    remove_dir_if_exists(&staging_path)?;
     fs::create_dir_all(&staging_path)
         .map_err(|e| format!("failed to create {}: {e}", staging_path.display()))?;
     let _staging_guard = TempDirGuard(staging_path.clone());
@@ -571,10 +582,19 @@ fn resolve_leancrypto_sources(manifest_dir: &Path) -> Result<PathBuf, String> {
     verify_pinned_leancrypto_tree(&staged_tree)?;
 
     if !extracted.exists() {
-        let _ = fs::rename(&staged_tree, &extracted);
+        if let Err(e) = fs::rename(&staged_tree, &extracted) {
+            if !extracted.exists() {
+                return Err(format!(
+                    "failed to move {} to {}: {e}",
+                    staged_tree.display(),
+                    extracted.display()
+                ));
+            }
+        }
     }
 
     verify_pinned_leancrypto_tree(&extracted)?;
+    emit_pinned_rerun_triggers(&extracted);
     Ok(extracted)
 }
 
@@ -582,7 +602,7 @@ fn resolve_leancrypto_sources(manifest_dir: &Path) -> Result<PathBuf, String> {
 /// and renders the three Meson `.in` headers so no unverified file can ever be `#include`d.
 fn materialize_confined_tree(lc_root: &Path, out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
     let confined_src = out_dir.join("lc_verified_src");
-    let _ = fs::remove_dir_all(&confined_src);
+    remove_dir_if_exists(&confined_src)?;
     for &(rel, expected_sha) in PINNED_SOURCE_DIGESTS {
         let src = lc_root.join(rel);
         let bytes = fs::read(&src).map_err(|e| format!("read {}: {e}", src.display()))?;
@@ -664,6 +684,8 @@ fn main() {
     println!("cargo:rerun-if-changed=c_shim/lc_diff_shim.c");
     println!("cargo:rerun-if-env-changed=LEANCRYPTO_SRC_DIR");
     println!("cargo:rerun-if-env-changed=CLATHRATE_FUZZ_C_ASAN");
+    println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rerun-if-env-changed=CFLAGS");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));

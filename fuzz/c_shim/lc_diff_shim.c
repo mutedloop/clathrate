@@ -219,3 +219,11 @@ void clathrate_lc_xdrbg_zero(ClathrateLcXdrbg *ctx) {
     struct lc_rng_ctx *rctx = rebind_rng_ctx(ctx);
     lc_rng_zero(rctx);
 }
+
+int clathrate_lc_err_einval(void) {
+    return -EINVAL;
+}
+
+int clathrate_lc_err_eopnotsupp(void) {
+    return -EOPNOTSUPP;
+}

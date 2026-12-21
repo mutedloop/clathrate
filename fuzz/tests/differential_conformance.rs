@@ -10,8 +10,8 @@ use clathrate_core::{
 };
 use clathrate_fuzz::{
     LC_SPONGE_SHA3_512, LC_SPONGE_SHAKE256, LC_SPONGE_SHAKE512, LcSponge, LcXdrbg256, LcXdrbg512,
-    fuzz_sponges_chunked, fuzz_xdrbg_multichunk_alpha, fuzz_xdrbg_single_chunk,
-    lc_sha3_512_oneshot, lc_shake256_oneshot, lc_shake512_oneshot,
+    fuzz_sponges_chunked, fuzz_xdrbg_multichunk_alpha, fuzz_xdrbg_single_chunk, lc_err_einval,
+    lc_err_eopnotsupp, lc_sha3_512_oneshot, lc_shake256_oneshot, lc_shake512_oneshot,
 };
 
 struct SplitMix64(u64);
@@ -197,7 +197,7 @@ fn xdrbg_multichunk_alpha_and_zero_length_generate_characterization() {
     let seed = pattern_bytes(128, 0xA5);
 
     // 1. Multi-chunk (`|dest| > maxout`) across exact chunk boundaries:
-    //    - `|alpha| == 0` -> exact byte-for-byte match across all chunks & post-call state V.
+    //    - `|alpha| == 0` -> exact byte-for-byte match across all chunks & follow-up draws.
     //    - `1 <= |alpha| <= 84` -> chunk 0 matches; continuation chunks diverge because
     //      clathrate passes `&[]` on continuation chunks while leancrypto repeats `alpha`.
     for &alen in &[0usize, 1, 32, 83, 84] {
@@ -282,22 +282,25 @@ fn xdrbg_multichunk_alpha_and_zero_length_generate_characterization() {
         sponge_kind: u32,
         seed: &[u8],
     ) {
+        let mut dummy = [0xEEu8; 16];
+        assert_eq!(lc.generate(&mut dummy, &[]), Err(lc_err_eopnotsupp()));
+        assert_eq!(lc.export_v(), Err(lc_err_eopnotsupp()));
+
         cl.instantiate(seed, &[]).unwrap();
         lc.seed(seed, &[]).unwrap();
 
-        let mut dummy = [0xEEu8; 16];
         for bad_len in [85usize, 86, 255] {
             let bad_alpha = vec![0x42u8; bad_len];
             assert!(matches!(
                 cl.reseed_unchecked(seed, &bad_alpha),
                 Err(XdrbgError::AlphaTooLong { .. })
             ));
-            assert!(lc.seed(seed, &bad_alpha).is_err());
+            assert_eq!(lc.seed(seed, &bad_alpha), Err(lc_err_einval()));
             assert!(matches!(
                 cl.generate(&mut dummy, &bad_alpha),
                 Err(XdrbgError::AlphaTooLong { .. })
             ));
-            assert!(lc.generate(&mut dummy, &bad_alpha).is_err());
+            assert_eq!(lc.generate(&mut dummy, &bad_alpha), Err(lc_err_einval()));
         }
 
         let v_before = lc.export_v().unwrap();

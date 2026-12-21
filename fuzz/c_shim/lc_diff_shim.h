@@ -64,6 +64,9 @@ int clathrate_lc_xdrbg_generate(
 int clathrate_lc_xdrbg_export_v(const ClathrateLcXdrbg *ctx, uint8_t *out_v, size_t expected_len);
 void clathrate_lc_xdrbg_zero(ClathrateLcXdrbg *ctx);
 
+int clathrate_lc_err_einval(void);
+int clathrate_lc_err_eopnotsupp(void);
+
 #ifdef __cplusplus
 }
 #endif
