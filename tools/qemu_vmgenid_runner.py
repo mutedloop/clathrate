@@ -22,7 +22,7 @@ Capabilities:
          byte-for-byte identical outputs across `ClathrateRbg256`, `ClathrateRbg512`, and
          `global_fill_with_alpha` (demonstrating non-trivial clone state reproduction prior to rotation).
        * `sibling_a` (`guid = GUID_A`) & `sibling_b` (`guid = GUID_B`): proves unchanged PID,
-         immediate zero-syscall `OsPlatform::execution_context_token()` rotation to `GUID_A` / `GUID_B`,
+         `OsPlatform::execution_context_token()` rotation on the first sample after settling,
          automatic `VaultedDrbg` re-instantiation (`reseed_count`: `1 -> 2`), and full stream divergence
          across `ClathrateRbg256`, `ClathrateRbg512`, `global_fill_with_alpha`, and `global_fill`.
   2. Offline Determinism & Verifier Regression Suite (`--self-test`, all OSes):
@@ -557,6 +557,13 @@ def build_newc_cpio(items: list[tuple[str, int, bytes]]) -> bytes:
     return bytes(out)
 
 
+def _require_hex(record: dict[str, object], key: str, size: int, label: str) -> str:
+    value = record.get(key)
+    if not isinstance(value, str) or len(value) != 2 * size or not re.fullmatch(r"[0-9a-f]+", value):
+        raise RuntimeError(f"{label} invalid {key}: expected {size} bytes of lowercase hex")
+    return value
+
+
 def verify_vmgenid_campaign_results(
     *,
     guid_initial: str,
@@ -577,34 +584,43 @@ def verify_vmgenid_campaign_results(
 
     # 1. Pre-snapshot `/dev/vmgenid` and `OsPlatform::execution_context_token()` check
     pre_pid = pre.get("pid")
-    pre_dev = str(pre.get("dev_vmgenid_hex", ""))
-    pre_tok = str(pre.get("token_hex", ""))
-    if not isinstance(pre_pid, int) or pre_pid <= 1:
+    pre_dev = _require_hex(pre, "dev_vmgenid_hex", 16, "pre_snapshot")
+    pre_tok = _require_hex(pre, "token_hex", 24, "pre_snapshot")
+    if type(pre_pid) is not int or pre_pid <= 1:
         raise RuntimeError(f"invalid pre-snapshot guest PID: {pre_pid!r}")
-    if len(pre_dev) != 32 or pre_dev == "0" * 32 or pre_dev != exp_init_le:
+    if pre_dev != exp_init_le:
         raise RuntimeError(
             f"pre-snapshot /dev/vmgenid mismatch: got {pre_dev!r}, expected {exp_init_le!r}"
         )
-    if len(pre_tok) != 48 or pre_tok[16:] != exp_init_le:
+    if int.from_bytes(bytes.fromhex(pre_tok[:8]), "little") != pre_pid:
+        raise RuntimeError("pre-snapshot token PID does not match guest PID")
+    if pre_tok[16:] != exp_init_le:
         raise RuntimeError(
             f"pre-snapshot execution_context_token mismatch: got {pre_tok!r}, expected suffix {exp_init_le!r}"
         )
-    if pre.get("rbg256_reseed_count") != 1 or pre.get("rbg512_reseed_count") != 1:
-        raise RuntimeError(f"unexpected pre-snapshot reseed counts: {pre}")
-
-    # 2. All four restored VMs must resume the exact same process without PID change
-    for label, rec in (
+    for key, size in (("warm256_hex", 32), ("warm512_hex", 64), ("warm_global_hex", 32)):
+        _require_hex(pre, key, size, "pre_snapshot")
+    restored = (
         ("neg_control_1", neg_1),
         ("neg_control_2", neg_2),
         ("sibling_a", sib_a),
         ("sibling_b", sib_b),
-    ):
-        if rec.get("pid") != pre_pid:
+    )
+    for label, rec in (("pre_snapshot", pre), *restored):
+        for key in ("rbg256_reseed_count", "rbg512_reseed_count"):
+            if type(rec.get(key)) is not int:
+                raise RuntimeError(f"{label} invalid {key}: expected integer")
+    if pre.get("rbg256_reseed_count") != 1 or pre.get("rbg512_reseed_count") != 1:
+        raise RuntimeError(f"unexpected pre-snapshot reseed counts: {pre}")
+
+    # 2. All four restored VMs must resume the exact same process without PID change
+    for label, rec in restored:
+        if type(rec.get("pid")) is not int or rec.get("pid") != pre_pid:
             raise RuntimeError(
                 f"{label} PID changed across VM restore: pre={pre_pid}, post={rec.get('pid')}"
             )
-        tok = str(rec.get("token_hex", ""))
-        if len(tok) != 48 or tok[:16] != pre_tok[:16]:
+        tok = _require_hex(rec, "token_hex", 24, label)
+        if tok[:16] != pre_tok[:16]:
             raise RuntimeError(
                 f"{label} PID/fork-epoch prefix changed unexpectedly: pre={pre_tok[:16]}, post={tok[:16]}"
             )
@@ -620,19 +636,11 @@ def verify_vmgenid_campaign_results(
         if n_rec.get("rbg256_reseed_count") != 1 or n_rec.get("rbg512_reseed_count") != 1:
             raise RuntimeError(f"{n_label} unexpectedly reseeded despite unchanged vmgenid: {n_rec}")
 
-    for det_key in ("rbg256_det_hex", "rbg512_det_hex", "global_det_hex"):
-        v1 = str(neg_1.get(det_key, ""))
-        v2 = str(neg_2.get(det_key, ""))
-        if len(v1) < 64 or v1 != v2:
-            raise RuntimeError(
-                f"negative control {det_key} failed state-identity check: neg_1={v1!r} != neg_2={v2!r}"
-            )
-
     # 4. Positive restores (`sibling_a` with `GUID_A`, `sibling_b` with `GUID_B`):
-    #    - `execution_context_token()` rotates immediately to `exp_a_le` / `exp_b_le`,
+    #    - `execution_context_token()` reflects `exp_a_le` / `exp_b_le` before any draws,
     #    - `rbg256` and `rbg512` both trigger automatic re-instantiation (`reseed_count == 2`),
     #    - all post-restore streams (`rbg256_det`, `rbg512_det`, `global_det`, `global_fill`,
-    #      `rbg256_amb`, `rbg512_amb`) are pairwise distinct across `(neg_1, sibling_a, sibling_b)`.
+    #      `rbg256_amb`, `rbg512_amb`) differ between siblings and from both controls.
     for s_label, s_rec, exp_le in (
         ("sibling_a", sib_a, exp_a_le),
         ("sibling_b", sib_b, exp_b_le),
@@ -654,24 +662,19 @@ def verify_vmgenid_campaign_results(
     if sib_a.get("token_hex") == sib_b.get("token_hex"):
         raise RuntimeError("sibling_a and sibling_b execution_context_token values collided")
 
-    for stream_key, min_hex_len in (
-        ("rbg256_det_hex", 64),
-        ("rbg512_det_hex", 128),
-        ("global_det_hex", 64),
-        ("global_fill_hex", 64),
-        ("rbg256_amb_hex", 64),
-        ("rbg512_amb_hex", 128),
+    for stream_key, size in (
+        ("rbg256_det_hex", 32),
+        ("rbg512_det_hex", 64),
+        ("global_det_hex", 32),
+        ("global_fill_hex", 32),
+        ("rbg256_amb_hex", 32),
+        ("rbg512_amb_hex", 64),
     ):
-        s_neg = str(neg_1.get(stream_key, ""))
-        s_a = str(sib_a.get(stream_key, ""))
-        s_b = str(sib_b.get(stream_key, ""))
-        for val in (s_neg, s_a, s_b):
-            if len(val) < min_hex_len or not re.fullmatch(r"[0-9a-f]+", val):
-                raise RuntimeError(f"invalid hex stream on {stream_key}: {val!r}")
-        if len({s_neg, s_a, s_b}) != 3:
-            raise RuntimeError(
-                f"post-restore stream collision on {stream_key}: neg={s_neg}, sib_a={s_a}, sib_b={s_b}"
-            )
+        n1, n2, a, b = (_require_hex(rec, stream_key, size, label) for label, rec in restored)
+        if stream_key.endswith("_det_hex") and n1 != n2:
+            raise RuntimeError(f"negative control {stream_key} failed state-identity check")
+        if a == b or {a, b} & {n1, n2}:
+            raise RuntimeError(f"post-restore stream collision on {stream_key}")
 
 
 class QmpClient:
@@ -1134,16 +1137,15 @@ def run_live_qemu_campaign(
     work_dir.mkdir(parents=True, exist_ok=True)
     probe_bin = _build_probe_binary(repo_root)
     initrd_path = _build_guest_module_and_initramfs(probe_bin, krel, work_dir)
-    vmstate_path = work_dir / "vmstate.bin"
-    if vmstate_path.exists():
-        vmstate_path.unlink()
-
     t0 = time.monotonic()
-    pre = _capture_vm_snapshot(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL)
-    neg_1 = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL, "neg_control_1")
-    neg_2 = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL, "neg_control_2")
-    sib_a = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_SIBLING_A, "sibling_a")
-    sib_b = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_SIBLING_B, "sibling_b")
+    # Guest RAM includes the warmed generator state. Keep it private and transient.
+    with tempfile.TemporaryDirectory(dir=work_dir, prefix="snapshot-") as snapshot_dir:
+        vmstate_path = Path(snapshot_dir) / "vmstate.bin"
+        pre = _capture_vm_snapshot(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL)
+        neg_1 = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL, "neg_control_1")
+        neg_2 = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_INITIAL, "neg_control_2")
+        sib_a = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_SIBLING_A, "sibling_a")
+        sib_b = _restore_and_collect(qemu_bin, vmlinuz, initrd_path, vmstate_path, GUID_SIBLING_B, "sibling_b")
     elapsed_s = round(time.monotonic() - t0, 2)
 
     verify_vmgenid_campaign_results(
@@ -1233,6 +1235,9 @@ def run_self_tests() -> None:
 
     pre_ok: dict[str, object] = {
         "pid": 42,
+        "warm256_hex": "01" * 32,
+        "warm512_hex": "02" * 64,
+        "warm_global_hex": "03" * 32,
         "dev_vmgenid_hex": init_le,
         "token_hex": pid_prefix + init_le,
         "rbg256_reseed_count": 1,
@@ -1387,7 +1392,25 @@ def run_self_tests() -> None:
         "post-restore stream collision on global_fill_hex",
     )
 
-    print("qemu_vmgenid_runner self-test passed: 10 positive/negative protocol, cpio & divergence regressions OK")
+    for pre_case, neg_case, sib_case, error in (
+        (dict(pre_ok, warm512_hex="00" * 32), neg_2_ok, sib_a_ok, "invalid warm512_hex"),
+        (dict(pre_ok, token_hex="00" * 8 + init_le), neg_2_ok, sib_a_ok, "token PID"),
+        (dict(pre_ok, rbg256_reseed_count=True), neg_2_ok, sib_a_ok, "invalid rbg256_reseed_count"),
+        (pre_ok, neg_2_ok, dict(sib_a_ok, pid=42.0), "PID changed"),
+        (pre_ok, neg_2_ok, dict(sib_a_ok, rbg256_det_hex="ff" * 33), "invalid rbg256_det_hex"),
+        (pre_ok, dict(neg_2_ok, global_fill_hex=None), sib_a_ok, "neg_control_2 invalid global_fill_hex"),
+        (pre_ok, neg_2_ok, dict(sib_a_ok, global_fill_hex=neg_2_ok["global_fill_hex"]),
+         "post-restore stream collision on global_fill_hex"),
+    ):
+        _expect_raises(
+            lambda: verify_vmgenid_campaign_results(
+                guid_initial=GUID_INITIAL, guid_sibling_a=GUID_SIBLING_A, guid_sibling_b=GUID_SIBLING_B,
+                pre=pre_case, neg_1=neg_1_ok, neg_2=neg_case, sib_a=sib_case, sib_b=sib_b_ok,
+            ),
+            error,
+        )
+
+    print("qemu_vmgenid_runner self-test passed: 17 positive/negative protocol, cpio & divergence regressions OK")
 
 
 def main() -> None:

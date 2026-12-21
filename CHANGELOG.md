@@ -4,7 +4,7 @@
 
 - Added an automated Linux `x86_64` QEMU `-device vmgenid` live VM
   snapshot-restore harness (`tools/qemu_vmgenid_runner.py` and
-  `clathrate-sys/tests/vmgenid_snapshot_probe.rs`) verifying immediate
+  `clathrate-sys/tests/vmgenid_snapshot_probe.rs`) verifying pre-draw
   `OsPlatform::execution_context_token()` rotation, `VaultedDrbg`
   re-instantiation, sibling stream divergence, and unchanged-GUID negative
   controls, and documented mainline Linux `drivers/virt/vmgenid.c` `/dev/vmgenid`
