@@ -173,14 +173,14 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
-    "tools/keccak_asm_audit.py": "b693f8f9d728ea5a14b683142a646a6892ed48a54d3d95c5e4582f8389f619db",
+    "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",
     "THIRD_PARTY_NOTICES.md": "210b7f6022261e5859974af040dc18c9ecf251d11537ac31a8765b2650c84e5e",
 }
 S8_SELFTEST_COUNT = 32
-SELFTEST_COUNT = S8_SELFTEST_COUNT + 10
+SELFTEST_COUNT = S8_SELFTEST_COUNT + 11
 FINAL_SIGNOFF_STEPS: tuple[str, str, str, str] = (
     "s8_verifier_check",
     "s8_verifier_selftest",
@@ -284,7 +284,8 @@ def _verify_public_inventory(repo_root: Path, snapshot: str, *, refresh: bool = 
         if (
             name not in original
             and not name.endswith(".md")
-            and name not in ({S8_MANIFEST, "tools/check_examples.sh", "NOTICE"} | DOCUMENTED_SOURCE_PINS.keys())
+            and name not in DOCUMENTED_SOURCE_PINS
+            and name not in {S8_MANIFEST, "tools/check_examples.sh", "NOTICE"}
         ):
             raise RuntimeError(f"unexpected non-documentation file: {name}")
         data = (repo_root / name).read_bytes()
@@ -294,9 +295,9 @@ def _verify_public_inventory(repo_root: Path, snapshot: str, *, refresh: bool = 
         if (name in original or name in DOCUMENTED_SOURCE_PINS) and name not in PUBLIC_REVISIONS:
             if _sha256_bytes(body) != DOCUMENTED_SOURCE_PINS.get(name, original.get(name, "")):
                 raise RuntimeError(f"historical S8 file mismatch: {name}")
-    missing = original.keys() - seen_files
+    missing = (original.keys() | DOCUMENTED_SOURCE_PINS.keys()) - seen_files
     if missing:
-        raise RuntimeError(f"missing S8 files: {sorted(missing)}")
+        raise RuntimeError(f"missing pinned files: {sorted(missing)}")
     for name, digest in NOTICE_PINS.items():
         if current.get(name) != digest:
             raise RuntimeError(f"missing or modified attribution: {name}")
@@ -2084,6 +2085,13 @@ def run_self_tests(real_repo: Path) -> None:
         _expect_raises(
             lambda: _verify_public_inventory(pin_drift, m50_txt, refresh=True),
             "historical S8 file mismatch: tools/keccak_asm_audit.py",
+        )
+
+        # 43. A refresh must not silently drop a required post-S8 tool.
+        asm_tool.unlink()
+        _expect_raises(
+            lambda: _verify_public_inventory(pin_drift, m50_txt, refresh=True),
+            "missing pinned files: ['tools/keccak_asm_audit.py']",
         )
 
     print(

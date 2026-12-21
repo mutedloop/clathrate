@@ -63,10 +63,13 @@ Two automated checks cover `SIDE-01` in [CI](../.github/workflows/ci.yml):
      `Xdrbg256`/`Xdrbg512` `instantiate` + `reseed` + `generate`, and vaulted
      `ClathrateRbg256`/`ClathrateRbg512` engines under
      `valgrind --tool=memcheck --track-origins=yes --error-exitcode=1`.
-   - **Documented declassification boundary**: `PoisonedRawSeedSource` runs
-     `EntropyAccumulator` and `Xdrbg*` with zero declassification. In the
+   - **Declassification boundary**: `PoisonedRawSeedSource` keeps raw frames
+     tainted through conditioning. The harness marks terminal buffers, typed
+     results and C return codes defined before checking or discarding them;
+     these checks cannot establish that the return codes are independent
+     of the input. Ordinary `cargo test` runs without Memcheck taint. In the
      end-to-end `MonitoredSource` path (`DeclassifiedHealthMonitoredSource`),
-     raw samples are explicitly declassified **only** across `Sp90bHealthMonitor`
+     raw samples remain defined during batch validation by `MonitoredSource`
      because NIST SP 800-90B `RCT` (`sample == last_sample`) and `APT`
      (`sample == anchor`) intentionally branch on consecutive raw-sample
      equality to report public health/quarantine faults, and validated batches
@@ -103,13 +106,13 @@ python3 -BOO tools/keccak_asm_audit.py --allow-build-std
   back-edges, `.rodata`-indexed `PI[t]`/`RHO[t]` constant loads, and `12`
   `it ne; movne` register half-swaps predicated on public `RHO[t] & 0x20`).
   Older toolchains (for example MSRV `rustc 1.87.0` / `LLVM 20`) may leave
-  `Rho + Pi` unrolled with `.rodata` bounds checks; re-run
+  a `Rho + Pi` loop with bounds checks; re-run
   [keccak_asm_audit.py](../tools/keccak_asm_audit.py) whenever changing
   compilers, flags, or targets.
 - **Not a hardware, microarchitectural, power, or EM proof**: Passing Valgrind
-  Memcheck Timecop and static disassembly checks confirms the absence of
-  secret-dependent branches and secret-indexed memory addresses in inspected
-  binaries, **not** silicon-level constant-time execution. It does not rule out
+  Memcheck Timecop and static disassembly checks means neither reported a
+  violation on the exercised paths or in the instructions modeled by the
+  script. This is not proof of constant-time execution. It does not rule out
   data-dependent instruction latency on cores without constant-time barrel
   shifters, speculative execution / cache-bank leakage, compiler register spills
   across calls, differential power analysis (SPA/DPA), or electromagnetic (EM)

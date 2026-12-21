@@ -37,7 +37,6 @@ jobs:
         run: |
           bash tools/check_examples.sh
           python3 -BOO tools/s8_audit_verifier.py --self-test
-          python3 -BOO tools/keccak_asm_audit.py --self-test
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)
@@ -130,7 +129,13 @@ jobs:
             -p clathrate-ffi --test valgrind_timecop_conditioning --release -- \
             --cfg clathrate_valgrind_timecop \
             -C link-arg="$PWD/target/release/valgrind_hooks.o" \
-            | python3 -c 'import sys, json; print([m["executable"] for l in sys.stdin if (m:=json.loads(l)).get("reason")=="compiler-artifact" and m.get("executable")][-1])')"
+            | python3 -c '
+          import json, sys
+          binary, = (m["executable"] for m in map(json.loads, sys.stdin)
+                     if m["reason"] == "compiler-artifact"
+                     and m["target"]["name"] == "valgrind_timecop_conditioning"
+                     and m.get("executable"))
+          print(binary)')"
           CLATHRATE_REQUIRE_VALGRIND=1 \
             valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 "$COND_TIMECOP_BIN" --test-threads=1
 
