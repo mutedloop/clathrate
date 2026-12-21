@@ -22,10 +22,15 @@ OS. Health checks are not evidence of independence.
 
 - Fork before starting workers where possible. After a multithreaded fork,
   **exec before calling Clathrate in the child**. Inherited locks can remain held.
-- A VM snapshot can duplicate generator state. Detection depends on host
-  signals and has not been qualified on live hypervisors. Do not assume
-  automatic recovery. Stop generation on restore until the application can
-  obtain fresh trusted input and reinitialize or reseed every affected engine.
+- A VM snapshot can duplicate generator state. While Linux
+  `OsPlatform::execution_context_token()` polls `/dev/vmgenid` via `mmap` when
+  present (verified under QEMU `-device vmgenid` with a guest `/dev/vmgenid`
+  bridge in [reference.md](reference.md#live-qemu-devvmgenid-snapshot-restore-check-and-kernel-limits)),
+  **stock mainline Linux kernels (`drivers/virt/vmgenid.c`) do not expose a
+  `/dev/vmgenid` character device**, and macOS, Windows, WASM, and bare-metal
+  targets have no VM generation signal. Do not assume automatic recovery. Stop
+  generation on restore until the application can obtain fresh trusted input
+  and reinitialize or reseed every affected engine.
 - Page locking and dump exclusion depend on the target and OS policy. They
   do not protect against a compromised host or guarantee erasure of all copies.
 

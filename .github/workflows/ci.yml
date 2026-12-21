@@ -188,3 +188,28 @@ jobs:
             cargo +nightly build --manifest-path fuzz/Cargo.toml --locked --release --target x86_64-unknown-linux-gnu --bin "$tgt"
             "./fuzz/target/x86_64-unknown-linux-gnu/release/$tgt" "target/fuzz-corpus/$tgt" -runs=10000
           done
+
+  qemu-vmgenid-restore:
+    name: QEMU /dev/vmgenid Snapshot Restore (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Install QEMU and matching Linux kernel headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 build-essential
+          if [ ! -d "/lib/modules/$(uname -r)/build" ] || [ ! -f "/boot/vmlinuz-$(uname -r)" ]; then
+            sudo apt-get install -y "linux-headers-$(uname -r)" "linux-image-$(uname -r)" || \
+              sudo apt-get install -y linux-image-generic linux-headers-generic
+          fi
+          sudo chmod a+r /boot/vmlinuz-*
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+          fi
+      - name: Run live QEMU -device vmgenid snapshot-restore divergence & negative-control check
+        run: |
+          python3 -BOO tools/qemu_vmgenid_runner.py --self-test
+          python3 -BOO tools/qemu_vmgenid_runner.py --run --json-out target/qemu-vmgenid/summary.json

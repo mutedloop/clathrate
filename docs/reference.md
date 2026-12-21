@@ -36,8 +36,8 @@ default trait integration. This does not turn the system crate into `no_std`.
 | Target | Available evidence | What remains unverified |
 | --- | --- | --- |
 | macOS ARM64 | Local campaign on Apple M3 Pro; macOS CI (Clippy and workspace tests); `keccak_f1600` release disassembly audit; C `leancrypto` differential + `libFuzzer` harness | Other hardware, OS versions and silicon side-channel measurements |
-| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` & `aarch64` `keccak_f1600` disassembly audit, C `leancrypto` differential + `libFuzzer` campaigns) | Android runtime, hardware seed instructions, kernel page flags and live VM restore |
-| Windows x86_64 | Windows MSVC CI (Clippy, `65` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
+| Linux x86_64 / Android | Ubuntu CI (debug, release, no-default-features, C/C++ ABI, AddressSanitizer, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` & `aarch64` `keccak_f1600` disassembly audit, C `leancrypto` differential + `libFuzzer` campaigns, QEMU `-device vmgenid` `/dev/vmgenid` snapshot-restore harness) | Android runtime, hardware seed instructions, kernel page flags and stock-kernel VM restore without `/dev/vmgenid` |
+| Windows x86_64 | Windows MSVC CI (Clippy, `66` workspace tests including `ProcessPrng`, `VirtualLock`, `QPC`, and MSVC `cl.exe` C11/C++17/C++20 `staticlib` & DLL ABI consumers) | Multi-host hardware qualification and Windows ASan |
 | WASI Preview 2 | Ubuntu CI workspace Clippy cross-check | WASI runtime behavior |
 | Browser WASM | Ubuntu CI Clippy cross-check with `wasm-js` | Browser integration and runtime behavior |
 | Cortex-M4F | Ubuntu CI core Clippy cross-check and `thumbv7em-none-eabihf` `keccak_f1600` release disassembly audit | Actual device execution, source quality, hardware timing and lifecycle |
@@ -119,3 +119,32 @@ python3 -BOO tools/keccak_asm_audit.py --allow-build-std
   shifters, speculative execution / cache-bank leakage, compiler register spills
   across calls, differential power analysis (SPA/DPA), or electromagnetic (EM)
   side channels.
+
+## Live QEMU `/dev/vmgenid` snapshot-restore check and kernel limits
+
+In [CI](../.github/workflows/ci.yml), [qemu_vmgenid_runner.py](../tools/qemu_vmgenid_runner.py)
+and [vmgenid_snapshot_probe.rs](../clathrate-sys/tests/vmgenid_snapshot_probe.rs)
+exercise `OsPlatform::execution_context_token()` (`VAULT-02`) on Linux `x86_64`:
+
+- Boots a Linux guest under `qemu-system-x86_64 -device vmgenid,guid=...` with a
+  minimal `/dev/vmgenid` ACPI `miscdevice` kernel module exposing QEMU's 16-byte
+  `VM_Gen_Counter` physical region via `read` and `MAP_SHARED` `mmap`.
+- Snapshots a warmed guest process via QMP `migrate` and restores:
+  1. Two **unchanged-GUID negative-control VMs** (verifying identical PID,
+     unchanged `execution_context_token()`, `reseed_count == 1`, and
+     byte-for-byte identical deterministic-`alpha` draws across
+     `ClathrateRbg256`, `ClathrateRbg512`, and `global_fill_with_alpha`), and
+  2. Two **sibling VMs with distinct `vmgenid` GUIDs** (verifying unchanged PID,
+     immediate zero-syscall `execution_context_token()` rotation, automatic
+     `VaultedDrbg` re-instantiation `reseed_count: 1 -> 2`, and divergent
+     post-restore streams across `ClathrateRbg256`, `ClathrateRbg512`,
+     `global_fill_with_alpha`, and `global_fill`).
+- **Important stock-Linux boundary**: Mainline Linux `drivers/virt/vmgenid.c`
+  (Linux 5.18+) consumes the ACPI `VM_Gen_Counter` buffer internally to reseed
+  the kernel CSPRNG (`add_vmfork_randomness`), **without** registering a
+  `/dev/vmgenid` character device (Amazon Linux instead exposes a 4-byte
+  `/dev/sysgenid` counter). Consequently, `OsPlatform::execution_context_token()`
+  in [`platform.rs`](../clathrate-sys/src/platform.rs) detects VM snapshot
+  restores only on Linux guests that expose a 16-byte `mmap`pable `/dev/vmgenid`
+  device; stock mainline Linux, macOS, Windows, and WASM guests still require
+  explicit caller reseeding (`reseed_with_alpha` / `generate_pr`) on restore.

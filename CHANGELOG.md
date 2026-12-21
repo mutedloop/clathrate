@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added an automated Linux `x86_64` QEMU `-device vmgenid` live VM
+  snapshot-restore harness (`tools/qemu_vmgenid_runner.py` and
+  `clathrate-sys/tests/vmgenid_snapshot_probe.rs`) verifying immediate
+  `OsPlatform::execution_context_token()` rotation, `VaultedDrbg`
+  re-instantiation, sibling stream divergence, and unchanged-GUID negative
+  controls, and documented mainline Linux `drivers/virt/vmgenid.c` `/dev/vmgenid`
+  availability limits (`#6`).
 - Added an isolated out-of-workspace C `leancrypto` (`ae226383c455`) differential
   conformance and `libFuzzer` suite under [`fuzz/`](fuzz/README.md) covering
   `Sha3_512`, `Shake256`, `Shake512`, `Xdrbg256`, and `Xdrbg512` (including
