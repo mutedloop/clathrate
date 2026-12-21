@@ -448,6 +448,14 @@ int main(void) {
 """
 
 
+def extract_marker_payload(line: str, marker: str) -> str | None:
+    """Extract trailing payload after `marker` even when `libtest` prefixes `test ... ... ` on the same line."""
+    idx = line.find(marker)
+    if idx < 0:
+        return None
+    return line[idx + len(marker) :].strip()
+
+
 def uuid_to_qemu_le_hex(guid_str: str) -> str:
     """Convert an RFC 4122 UUID string to QEMU's 16-byte little-endian `vmgenid` wire hex."""
     return uuid.UUID(guid_str).bytes_le.hex()
@@ -922,10 +930,11 @@ def _capture_vm_snapshot(
                 while "\n" in buf:
                     ln, buf = buf.split("\n", 1)
                     ln_s = ln.strip()
-                    if ln_s.startswith(PRE_MARKER):
-                        pre_record = json.loads(ln_s[len(PRE_MARKER) :])
+                    pre_json = extract_marker_payload(ln_s, PRE_MARKER)
+                    if pre_json is not None:
+                        pre_record = json.loads(pre_json)
                         break
-                    if ln_s.startswith(EXIT_MARKER) or "Kernel panic" in ln_s:
+                    if extract_marker_payload(ln_s, EXIT_MARKER) is not None or "Kernel panic" in ln_s:
                         early_abort = ln_s
                         break
                 if pre_record is not None or early_abort is not None:
@@ -1030,10 +1039,12 @@ def _restore_and_collect(
                 while "\n" in buf:
                     ln, buf = buf.split("\n", 1)
                     ln_s = ln.strip()
-                    if ln_s.startswith(POST_MARKER):
-                        post_record = json.loads(ln_s[len(POST_MARKER) :])
-                    elif ln_s.startswith(EXIT_MARKER):
-                        m_rc = re.match(r"^rc=(-?\d+)$", ln_s[len(EXIT_MARKER) :].strip())
+                    post_json = extract_marker_payload(ln_s, POST_MARKER)
+                    if post_json is not None:
+                        post_record = json.loads(post_json)
+                    exit_tail = extract_marker_payload(ln_s, EXIT_MARKER)
+                    if exit_tail is not None:
+                        m_rc = re.match(r"^rc=(-?\d+)\b", exit_tail)
                         if m_rc:
                             exit_rc = int(m_rc.group(1))
                 if post_record is not None and exit_rc is not None:
@@ -1169,10 +1180,13 @@ def _expect_raises(fn, substr: str) -> None:
 
 
 def run_self_tests() -> None:
-    # 1. Exact QEMU `qemu_uuid_bswap` little-endian wire encoding check
+    # 1. Exact QEMU `qemu_uuid_bswap` little-endian wire encoding & libtest-prefixed marker check
     le_wire = uuid_to_qemu_le_hex("00112233-4455-6677-8899-aabbccddeeff")
     if le_wire != "33221100554477668899aabbccddeeff":
         raise RuntimeError(f"unexpected QEMU little-endian GUID wire hex: {le_wire}")
+    prefixed = 'test vmgenid_guest_probe_entry ... CLATHRATE_VMGENID_PRE_SNAPSHOT {"pid":73}'
+    if extract_marker_payload(prefixed, PRE_MARKER) != '{"pid":73}':
+        raise RuntimeError("failed to extract marker payload with libtest prefix")
 
     # 2. Pure-Python SVR4 `newc` cpio builder alignment, header magic, and trailer check
     archive = build_newc_cpio(
