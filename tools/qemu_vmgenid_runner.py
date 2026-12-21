@@ -1009,11 +1009,23 @@ def _restore_and_collect(
             run_deadline = time.monotonic() + 60.0
             while time.monotonic() < run_deadline:
                 st = qmp.cmd("query-status")
-                if isinstance(st, dict) and st.get("status") == "running":
-                    break
+                if isinstance(st, dict):
+                    cur_status = st.get("status")
+                    if cur_status == "running":
+                        break
+                    if cur_status in ("paused", "postmigrate"):
+                        qmp.cmd("cont")
+                        st_after = qmp.cmd("query-status")
+                        if isinstance(st_after, dict) and st_after.get("status") == "running":
+                            break
                 time.sleep(0.05)
             else:
-                raise RuntimeError(f"[{label}] guest did not reach running state after migrate-incoming")
+                _, stderr_txt = ("", "")
+                if proc.poll() is not None:
+                    _, stderr_txt = proc.communicate(timeout=5)
+                raise RuntimeError(
+                    f"[{label}] guest did not reach running state after migrate-incoming (last={st!r}, stderr={stderr_txt!r})"
+                )
 
             # Allow restored guest kernel to service `_GPE._E05` ACPI notify / jiffy poll
             time.sleep(0.20)
