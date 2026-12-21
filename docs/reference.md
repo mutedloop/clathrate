@@ -135,10 +135,15 @@ exercise `OsPlatform::execution_context_token()` (`VAULT-02`) on Linux `x86_64`:
      byte-for-byte identical deterministic-`alpha` draws across
      `ClathrateRbg256`, `ClathrateRbg512`, and `global_fill_with_alpha`), and
   2. Two **sibling VMs with distinct `vmgenid` GUIDs** (verifying unchanged PID,
-     immediate zero-syscall `execution_context_token()` rotation, automatic
+     `execution_context_token()` rotation before the first draw, automatic
      `VaultedDrbg` re-instantiation `reseed_count: 1 -> 2`, and divergent
      post-restore streams across `ClathrateRbg256`, `ClathrateRbg512`,
      `global_fill_with_alpha`, and `global_fill`).
+- The host waits 200 ms before sending `RESUME`; the guest waits 50 ms before
+  sampling the existing mapping. This checks the first sample after settling,
+  not notification latency or syscall counts. The verifier checks exact output
+  sizes and compares each sibling against both controls. The runner removes
+  the temporary RAM snapshot on normal completion or exception.
 - **Important stock-Linux boundary**: Mainline Linux `drivers/virt/vmgenid.c`
   (Linux 5.18+) consumes the ACPI `VM_Gen_Counter` buffer internally to reseed
   the kernel CSPRNG (`add_vmfork_randomness`), **without** registering a
