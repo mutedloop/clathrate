@@ -45,5 +45,6 @@ hardware microarchitectural, power, or electromagnetic side-channel resistance;
 see [side-channel checks and scope limits](reference.md#side-channel-checks-and-scope-limits).
 Independent cryptographic and compiled-code review are outstanding.
 
-See [open release gates](AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary)
+See [open release gates](AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary),
+the [post-S8 assurance status report](assurance/POST_S8_ASSURANCE_STATUS.md),
 and [platform coverage](reference.md). [Report a vulnerability privately](../SECURITY.md).

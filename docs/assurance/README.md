@@ -11,8 +11,9 @@ For current usage advice, read the [security limits](../security.md).
 
 | Question | Evidence |
 | --- | --- |
+| What changed after the frozen S8 baseline? | [Post-S8 assurance status report](POST_S8_ASSURANCE_STATUS.md) |
 | Which claims are supported, qualified or withdrawn? | [Claims register](../SECURITY_CLAIMS_REGISTER.md) |
-| What prevents production release? | [Five release gates](../AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary) |
+| What prevents production release? | [Five release gates](../AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary) and [post-S8 gate reconciliation](POST_S8_ASSURANCE_STATUS.md#3-release-gate-reconciliation-rb-01rb-05) |
 | Which standards and dependencies apply? | [Standards, dependency inventory and review questions](../AUDIT_PACKAGE_S8.md) |
 | What was run, and in what order? | [Historical tracker](../ASSURANCE_ROADMAP.md#progress-log) |
 
@@ -28,6 +29,7 @@ For current usage advice, read the [security limits](../security.md).
 | [S6: Statistics](../STATISTICAL_REGRESSION_S6_REPORT.md) | Batteries, anomalies and follow-ups | No proof of unpredictability |
 | [S7: Performance](../PERFORMANCE_BASELINE_S7_REPORT.md) | Timings and resource use | Host and workload specific |
 | [S8: Audit package](../AUDIT_PACKAGE_S8.md) | Review scope and evidence inventory | Not an independent audit |
+| [Post-S8 status](POST_S8_ASSURANCE_STATUS.md) | `#4`–`#7` CI, differential fuzz, Timecop, asm & QEMU updates | Frozen S8 claims dispositions remain unchanged |
 
 ## Verify this checkout
 
