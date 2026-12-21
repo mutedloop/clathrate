@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added an isolated out-of-workspace C `leancrypto` (`ae226383c455`) differential
+  conformance and `libFuzzer` suite under [`fuzz/`](fuzz/README.md) covering
+  `Sha3_512`, `Shake256`, `Shake512`, `Xdrbg256`, and `Xdrbg512` (including
+  multi-chunk `alpha` and `0`-byte `generate` characterization) without touching
+  root `Cargo.toml` or `Cargo.lock` (`#5`).
 - Extended Valgrind Memcheck Timecop secret-poisoning checks (`valgrind_timecop.c`
   and `valgrind_timecop_conditioning.rs`) to `Sha3_512`, `EntropyAccumulator`
   raw source frames, `Xdrbg256`/`Xdrbg512` `instantiate` + `reseed` + `generate`,
