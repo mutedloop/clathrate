@@ -186,7 +186,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
-    "tools/qemu_vmgenid_runner.py": "4934f916a975e80f226f3e3d2072f08cc38e841da4996d9cee47916e44c50079",
+    "tools/qemu_vmgenid_runner.py": "f7f4714550361fe7587acd79d13b9ce70d381a02b9c8b737d537282a5f184de7",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",

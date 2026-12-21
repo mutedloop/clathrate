@@ -462,16 +462,21 @@ def parse_ldd_library_paths(ldd_stdout: str) -> list[tuple[str, Path]]:
         if not line or line.startswith("linux-vdso.so") or "statically linked" in line:
             continue
         if "=>" in line:
-            _, rhs = line.split("=>", 1)
+            lhs, rhs = line.split("=>", 1)
+            lhs = lhs.strip()
             rhs = rhs.strip()
             if rhs.startswith("not found"):
                 raise RuntimeError(f"missing shared library in ldd output: {raw_line!r}")
             m = re.match(r"^(/\S+)\s+\(0x[0-9a-fA-F]+\)$", rhs)
             if m:
-                guest_path = m.group(1)
-                if guest_path not in seen:
-                    seen.add(guest_path)
-                    entries.append((guest_path, Path(guest_path).resolve()))
+                rhs_path = m.group(1)
+                real_target = Path(rhs_path).resolve()
+                # On usrmerge glibc (`2.35+`), `ldd` prints `/lib64/ld-linux-... => /usr/lib64/ld-linux-...`;
+                # stage at BOTH `lhs` (needed by ELF `PT_INTERP`) and `rhs`.
+                for cand in ([lhs, rhs_path] if lhs.startswith("/") else [rhs_path]):
+                    if cand not in seen:
+                        seen.add(cand)
+                        entries.append((cand, real_target))
             continue
         m_direct = re.match(r"^(/\S+)\s+\(0x[0-9a-fA-F]+\)$", line)
         if m_direct:
@@ -864,7 +869,7 @@ def _qemu_base_cmd(
         "-initrd",
         str(initrd_path),
         "-append",
-        "console=ttyS0,115200 panic=-1 nokaslr quiet module.sig_enforce=0 rdinit=/init",
+        "console=ttyS0,115200 panic=-1 nokaslr module.sig_enforce=0 rdinit=/init",
         "-chardev",
         f"socket,id=ser0,path={ser_sock},server=on,wait=off",
         "-serial",
@@ -896,12 +901,19 @@ def _capture_vm_snapshot(
         try:
             qmp = QmpClient(qmp_sock, timeout_s=30.0)
             ser = _connect_unix_retry(ser_sock, timeout_s=30.0)
+            ser.settimeout(2.0)
             qmp.cmd("cont")
             deadline = time.monotonic() + 60.0
             pre_record: dict[str, object] | None = None
+            early_abort: str | None = None
             buf = ""
             while time.monotonic() < deadline:
-                chunk = ser.recv(4096)
+                try:
+                    chunk = ser.recv(4096)
+                except TimeoutError:
+                    if proc.poll() is not None:
+                        break
+                    continue
                 if not chunk:
                     break
                 text = chunk.decode("utf-8", errors="replace")
@@ -913,13 +925,18 @@ def _capture_vm_snapshot(
                     if ln_s.startswith(PRE_MARKER):
                         pre_record = json.loads(ln_s[len(PRE_MARKER) :])
                         break
-                if pre_record is not None:
+                    if ln_s.startswith(EXIT_MARKER) or "Kernel panic" in ln_s:
+                        early_abort = ln_s
+                        break
+                if pre_record is not None or early_abort is not None:
                     break
 
             if pre_record is None:
+                if proc.poll() is None:
+                    proc.kill()
                 _, stderr_txt = proc.communicate(timeout=5)
                 raise RuntimeError(
-                    f"guest did not emit {PRE_MARKER!r} before timeout.\n"
+                    f"guest did not emit {PRE_MARKER!r} (abort={early_abort!r}).\n"
                     f"serial_log:\n{serial_log}\nqemu_stderr:\n{stderr_txt}"
                 )
 
@@ -991,6 +1008,7 @@ def _restore_and_collect(
 
             # Allow restored guest kernel to service `_GPE._E05` ACPI notify / jiffy poll
             time.sleep(0.20)
+            ser.settimeout(2.0)
             ser.sendall(b"RESUME\n")
 
             deadline = time.monotonic() + 45.0
@@ -998,7 +1016,12 @@ def _restore_and_collect(
             exit_rc: int | None = None
             buf = ""
             while time.monotonic() < deadline:
-                chunk = ser.recv(4096)
+                try:
+                    chunk = ser.recv(4096)
+                except TimeoutError:
+                    if proc.poll() is not None:
+                        break
+                    continue
                 if not chunk:
                     break
                 text = chunk.decode("utf-8", errors="replace")
@@ -1162,14 +1185,14 @@ def run_self_tests() -> None:
         raise RuntimeError("malformed SVR4 newc cpio archive")
     _expect_raises(lambda: build_newc_cpio([("", 0o100644, b"x")]), "invalid cpio entry name")
 
-    # 3. `ldd` parser handles vdso, resolved `=>`, direct loader paths, and missing libraries
+    # 3. `ldd` parser handles vdso, usrmerge `/lib64/... => /usr/lib64/...`, and missing libraries
     sample_ldd = (
         "\tlinux-vdso.so.1 (0x00007ffc12345000)\n"
         "\tlibc.so.6 => /etc/hosts (0x00007f0011220000)\n"
-        "\t/etc/hosts (0x00007f0033440000)\n"
+        "\t/lib64/ld-linux-x86-64.so.2 => /etc/hosts (0x00007f0033440000)\n"
     )
     parsed_libs = parse_ldd_library_paths(sample_ldd)
-    if len(parsed_libs) != 1 or parsed_libs[0][0] != "/etc/hosts":
+    if [p[0] for p in parsed_libs] != ["/etc/hosts", "/lib64/ld-linux-x86-64.so.2"]:
         raise RuntimeError(f"unexpected ldd parse result: {parsed_libs}")
     _expect_raises(
         lambda: parse_ldd_library_paths("\tlibmissing.so => not found\n"),
