@@ -173,6 +173,7 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
+    "clathrate-sys/tests/vmgenid_snapshot_probe.rs": "5b137c67eedc53ef4a79bc0fbe185c2874a3ac7e7e22e22b076b958a54b076e2",
     "fuzz/.gitignore": "21304d2b6a51ad716ebfcf0def767875b3b8b49ccb1d6a53a3a3eb90e954042c",
     "fuzz/Cargo.lock": "e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1",
     "fuzz/Cargo.toml": "f654966ed4e229260081539b484c3fcfaa55675a93cc145a1fe0efd30b680a23",
@@ -185,6 +186,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
+    "tools/qemu_vmgenid_runner.py": "a9807e6c31702afc202a91f591c59867f656c550fb130a2e530ede050b00dd31",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",
