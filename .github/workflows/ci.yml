@@ -69,7 +69,7 @@ jobs:
           ARCH="$(uname -m)"
           HOST_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
           echo "Host uname: $(uname -srmo)"
-          echo "Host page size: $(getconf PAGESIZE) bytes"
+          echo "Host page size (observed runner VM): $(getconf PAGESIZE) bytes"
           echo "Rust host triple: $HOST_TRIPLE"
           rustc -vV
           python3 --version
@@ -77,26 +77,34 @@ jobs:
             echo "error: expected native aarch64-unknown-linux-gnu host, got arch=$ARCH host=$HOST_TRIPLE" >&2
             exit 1
           fi
-          CPU_FEATURES="$(awk -F: '/^Features/ { print $2; exit }' /proc/cpuinfo || true)"
-          echo "CPU /proc/cpuinfo Features:$CPU_FEATURES"
-          if printf '%s\n' "$CPU_FEATURES" | grep -qw rng; then
-            echo "ARMv8.5 FEAT_RNG (RNDRRS): advertised by guest vCPU"
+          if [ ! -r /proc/cpuinfo ]; then
+            echo "ARMv8.5 FEAT_RNG (RNDRRS): unknown (/proc/cpuinfo unreadable; hardware matrix tracked in #24)"
           else
-            echo "ARMv8.5 FEAT_RNG (RNDRRS): not advertised by guest vCPU (CpuHwRngSource fail-closed path active; hardware matrix tracked in #24)"
+            CPU_FEATURES="$(awk -F: '/^Features[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo)"
+            if [ -z "${CPU_FEATURES// /}" ]; then
+              echo "ARMv8.5 FEAT_RNG (RNDRRS): unknown (no Features line in /proc/cpuinfo; hardware matrix tracked in #24)"
+            else
+              echo "CPU /proc/cpuinfo Features (observed runner VM):$CPU_FEATURES"
+              if printf '%s\n' "$CPU_FEATURES" | grep -qw rng; then
+                echo "ARMv8.5 FEAT_RNG (RNDRRS): advertised by observed guest vCPU"
+              else
+                echo "ARMv8.5 FEAT_RNG (RNDRRS): confirmed absent from /proc/cpuinfo Features on observed guest vCPU (CpuHwRngSource fail-closed path active; hardware matrix tracked in #24)"
+              fi
+            fi
           fi
           echo "Explicit Linux ARM64 job scope notes:"
           echo "  - valgrind_timecop_conditioning runs in non-Valgrind smoke mode (Valgrind Memcheck runs in x86_64 job)"
           echo "  - vmgenid_snapshot_probe runs host token checks + 17 offline regressions (live QEMU q35/SeaBIOS vmgenid runs in x86_64 job)"
           probe_dir="$(mktemp -d)"
+          trap 'rm -rf "$probe_dir"' EXIT
           printf 'int main() { return 0; }\n' > "$probe_dir/probe.cpp"
           if ! command -v cc >/dev/null 2>&1 || ! command -v c++ >/dev/null 2>&1 || \
              ! c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe" 2>/dev/null; then
             sudo apt-get update
             sudo apt-get install -y build-essential
+            c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe"
           fi
-          c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe"
           "$probe_dir/probe"
-          rm -rf "$probe_dir"
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C11 & C++17/20 ABI)
