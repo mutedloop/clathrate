@@ -81,13 +81,14 @@ cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnin
 
 ### 2. Coverage-guided `libFuzzer` + `AddressSanitizer` campaigns
 
-With [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) and a nightly toolchain (`CC=clang`
-ensures LLVM `AddressSanitizer` + coverage instrumentation covers both Rust and C `leancrypto`):
+With [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) and a current nightly toolchain
+(`CC=clang` enables `-fsanitize=fuzzer-no-link` coverage on the C objects across platforms, plus
+C `-fsanitize=address` when `clang` is upstream LLVM rather than Apple Xcode `clang`):
 
 ```sh
-CC=clang cargo +nightly fuzz run --fuzz-dir fuzz sponges_chunked -- -runs=50000
-CC=clang cargo +nightly fuzz run --fuzz-dir fuzz xdrbg_single_chunk -- -runs=50000
-CC=clang cargo +nightly fuzz run --fuzz-dir fuzz xdrbg_multichunk_alpha -- -runs=50000
+CC=clang CLATHRATE_FUZZ_C_ASAN=1 cargo +nightly fuzz run --fuzz-dir fuzz sponges_chunked -- -runs=50000
+CC=clang CLATHRATE_FUZZ_C_ASAN=1 cargo +nightly fuzz run --fuzz-dir fuzz xdrbg_single_chunk -- -runs=50000
+CC=clang CLATHRATE_FUZZ_C_ASAN=1 cargo +nightly fuzz run --fuzz-dir fuzz xdrbg_multichunk_alpha -- -runs=50000
 ```
 
 Or directly via `cargo build` (without installing `cargo-fuzz`), substituting your host target

@@ -83,7 +83,19 @@ mod ffi {
             expected_len: usize,
         ) -> i32;
         pub fn clathrate_lc_xdrbg_zero(ctx: *mut ClathrateLcXdrbg);
+        pub fn clathrate_lc_err_einval() -> i32;
+        pub fn clathrate_lc_err_eopnotsupp() -> i32;
     }
+}
+
+#[inline]
+pub fn lc_err_einval() -> i32 {
+    unsafe { ffi::clathrate_lc_err_einval() }
+}
+
+#[inline]
+pub fn lc_err_eopnotsupp() -> i32 {
+    unsafe { ffi::clathrate_lc_err_eopnotsupp() }
 }
 
 pub fn lc_sha3_512_oneshot(msg: &[u8]) -> [u8; 64] {
@@ -452,14 +464,15 @@ fn run_single_chunk_transcript<
         Err(XdrbgError::NotInstantiated)
     );
     assert_eq!(cl.reseed(init_seed, &[]), Err(XdrbgError::NotInstantiated));
-    assert!(lc.generate(&mut probe, &[]).is_err());
+    assert_eq!(lc.generate(&mut probe, &[]), Err(lc_err_eopnotsupp()));
+    assert_eq!(lc.export_v(), Err(lc_err_eopnotsupp()));
 
     let overlong_alpha = [0xAAu8; MAX_ALPHA_BYTES + 1];
     assert!(matches!(
         cl.instantiate_unchecked(init_seed, &overlong_alpha),
         Err(XdrbgError::AlphaTooLong { .. })
     ));
-    assert!(lc.seed(init_seed, &overlong_alpha).is_err());
+    assert_eq!(lc.seed(init_seed, &overlong_alpha), Err(lc_err_einval()));
 
     if init_seed.len() >= MIN_INIT {
         cl.instantiate(init_seed, init_alpha).unwrap();
@@ -472,17 +485,20 @@ fn run_single_chunk_transcript<
     }
     lc.seed(init_seed, init_alpha).unwrap();
 
-    // Post-instantiation overlong alpha must also fail on both `reseed` and `generate`.
+    // Post-instantiation overlong alpha must also fail with `-EINVAL` on both `reseed` and `generate`.
     assert!(matches!(
         cl.reseed_unchecked(init_seed, &overlong_alpha),
         Err(XdrbgError::AlphaTooLong { .. })
     ));
-    assert!(lc.seed(init_seed, &overlong_alpha).is_err());
+    assert_eq!(lc.seed(init_seed, &overlong_alpha), Err(lc_err_einval()));
     assert!(matches!(
         cl.generate(&mut probe, &overlong_alpha),
         Err(XdrbgError::AlphaTooLong { .. })
     ));
-    assert!(lc.generate(&mut probe, &overlong_alpha).is_err());
+    assert_eq!(
+        lc.generate(&mut probe, &overlong_alpha),
+        Err(lc_err_einval())
+    );
 
     for (is_reseed, rseed, alpha, raw_len) in steps {
         if *is_reseed {
