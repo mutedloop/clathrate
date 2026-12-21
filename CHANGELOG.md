@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added a dated post-S8 assurance status report
+  ([`docs/assurance/POST_S8_ASSURANCE_STATUS.md`](docs/assurance/POST_S8_ASSURANCE_STATUS.md))
+  reconciling `RB-01`–`RB-05` with `#4`–`#7` and `#15`, and updated
+  [`docs/reference.md`](docs/reference.md) to separate native runtime execution
+  (`macos-26-intel` CI vs local Apple Silicon) from cross-compiled targets (`#17`).
 - Added an automated Linux `x86_64` QEMU `-device vmgenid` live VM
   snapshot-restore harness (`tools/qemu_vmgenid_runner.py` and
   `clathrate-sys/tests/vmgenid_snapshot_probe.rs`) verifying pre-draw
