@@ -10,10 +10,12 @@ license checks across both Cargo workspaces alongside the frozen S8
 ## 1. Audited lockfiles and immutability invariant
 
 Every pull request, `main` push, daily scheduled run (`06:17 UTC` in
-[`dependency-audit.yml`](../.github/workflows/dependency-audit.yml)), and manual
+[`dependency-audit.yml`](../.github/workflows/dependency-audit.yml), enforced as
+the 12th required branch-protection check on `main`), and manual
 `workflow_dispatch` executes [`dependency_policy_audit.py`](../tools/dependency_policy_audit.py)
 with SHA-256-pinned [`cargo-deny` `0.22.3`](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3)
-against:
+(verifying both the release `.tar.gz` SHA-256 on download and the cached
+`cargo-deny` executable SHA-256 before every invocation) against:
 
 1. **Root workspace** ([`Cargo.toml`](../Cargo.toml) / [`Cargo.lock`](../Cargo.lock),
    `66` packages across `--all-features`, SHA-256
@@ -87,11 +89,16 @@ Stephan Müller's [`smuellerdd/leancrypto`](https://github.com/smuellerdd/leancr
 is **not** a Cargo crate and therefore does not appear in `Cargo.lock` or
 `fuzz/Cargo.lock`:
 
-1. **License election (`BSD-3-Clause`)**: Upstream `leancrypto` at commit
-   `ae226383c45583ce0718c584a3cba69340ac4aad` is dual-licensed
-   (`GPL-2.0-or-later OR BSD-3-Clause`). Clathrate elects the permissive
-   **`BSD-3-Clause`** license, whose full copyright and redistribution text is
-   reproduced in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#leancrypto-test-vectors).
+1. **License elections (`BSD-3-Clause` and `BSD-2-Clause`)**:
+   - `89` of the `91` pinned C/header/template files carry no separate per-file
+     SPDX tag and fall under the upstream repository's dual `GPL-2.0` /
+     `BSD-3-Clause` license (`LICENSE` and `LICENSE.bsd`); Clathrate elects
+     **`BSD-3-Clause`**, reproduced in
+     [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#leancrypto-test-vectors).
+   - `2` files — `hash/src/hash.c` and `hash/src/hash_alg_status.c` — carry
+     explicit `SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause` headers;
+     Clathrate elects **`BSD-2-Clause`**, reproduced in
+     [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#leancrypto-differential-harness-c-sources).
 2. **Runtime isolation boundary**:
    - `clathrate-core`, `clathrate-sys`, and `clathrate-ffi` compile and link
      **zero** `leancrypto` C code (`clathrate-core/src/lib.rs` embeds only three
@@ -107,12 +114,15 @@ is **not** a Cargo crate and therefore does not appear in `Cargo.lock` or
      `91` transitive C source, header, and `.in` template SHA-256 digests before
      staging into `OUT_DIR`.
    - [`dependency_policy_audit.py`](../tools/dependency_policy_audit.py)
-     automatically cross-checks `fuzz/build.rs` against
-     [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and verifies that none
-     of `clathrate-core`, `clathrate-sys`, or `clathrate-ffi` introduces a
-     `build.rs` or `leancrypto` dependency. Because RustSec does not track C
-     repositories, maintainers review upstream `smuellerdd/leancrypto` advisories
-     manually whenever rotating the pinned commit.
+     cross-checks `fuzz/build.rs` against
+     [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md), verifies all `91`
+     file SHA-256 digests and per-file `SPDX-License-Identifier:` headers
+     whenever an extracted `leancrypto` tree is present (`LEANCRYPTO_SRC_DIR` or
+     `target/leancrypto-cache/`), and confirms that none of `clathrate-core`,
+     `clathrate-sys`, or `clathrate-ffi` introduces a `build.rs` or `leancrypto`
+     dependency. Because RustSec does not track C repositories, maintainers
+     review upstream `smuellerdd/leancrypto` advisories manually whenever
+     rotating the pinned commit.
 
 ## 4. Failure reporting and time-bounded exception process
 
@@ -161,20 +171,26 @@ exception **only** by updating **both** [`deny.toml`](../deny.toml) and
    `tools/dependency_exceptions.toml` in `DOCUMENTED_SOURCE_PINS` inside
    [`s8_audit_verifier.py`](../tools/s8_audit_verifier.py).
 
-`dependency_policy_audit.py` fails closed if:
-- an entry appears in `deny.toml` without a matching record in `tools/dependency_exceptions.toml` (`UNRECORDED_DENY_EXCEPTION`), or vice versa (`ORPHAN_EXCEPTION_RECORD`);
+`dependency_policy_audit.py` renders a **workspace-isolated** effective
+`deny.toml` for each Cargo workspace (`root` vs `fuzz`) before invoking
+`cargo-deny`, so an exception scoped to `workspaces = ["root"]` never suppresses
+advisory, yanked-crate, or license violations in `fuzz` (or vice versa). It
+fails closed if:
+- an entry appears in `deny.toml` without a matching record in `tools/dependency_exceptions.toml` (`UNRECORDED_DENY_EXCEPTION`), appears more than once (`DUPLICATE_DENY_EXCEPTION`), or exists only in the ledger (`ORPHAN_EXCEPTION_RECORD`);
 - `owner`, `tracking_issue`, or a `>= 20`-character `rationale` is missing;
-- `expires` is in the past (`EXPIRED_EXCEPTION`, caught automatically by the daily `06:17 UTC` workflow) or more than `90` days in the future (`EXCESSIVE_EXCEPTION_EXPIRY`); or
-- the excepted advisory or `crate@version` is no longer encountered in its declared workspace (`STALE_OR_UNMATCHED_EXCEPTION` / `STALE_LICENSE_EXCEPTION`).
+- `expires` is in the past (`EXPIRED_EXCEPTION`, caught automatically by the daily `06:17 UTC` workflow) or more than `90` days in the future (`EXCESSIVE_EXCEPTION_EXPIRY`);
+- the excepted advisory or `crate@version` is no longer encountered in its declared workspace (`STALE_OR_UNMATCHED_EXCEPTION` / `STALE_LICENSE_EXCEPTION`); or
+- `cargo-deny --format json` emits malformed output, log errors, or omits a summary record for any requested check (`advisories`, `bans`, `licenses`, `sources`).
 
 ## 5. Run locally
 
 ```sh
-# Offline static policy, SPDX boolean evaluation, lockfile source, leancrypto C & 17 synthetic fixtures:
+# Static policy/exception audit, Cargo metadata SPDX check (offline when local Cargo cache is populated),
+# leancrypto C provenance, and 25 synthetic pass/failure fixtures:
 python3 -BOO tools/dependency_policy_audit.py
 python3 -BOO tools/dependency_policy_audit.py --self-test
 
-# Full live RustSec + cargo-deny 0.22.3 scan (downloads & SHA-256-verifies cargo-deny under target/) + 19 fixtures:
+# Full live RustSec + cargo-deny 0.22.3 scan (SHA-256-verifying archive & cached binary under target/) + 28 fixtures:
 python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny --self-test
 python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny --json-out target/dependency-audit/summary.json
 ```

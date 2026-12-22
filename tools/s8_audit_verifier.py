@@ -188,13 +188,13 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
-    "tools/dependency_policy_audit.py": "20a0ec2fd6319ba1a97caf668dc4f63ff7422a221563623bbb20e34068b9fc57",
+    "tools/dependency_policy_audit.py": "861fa21dc2b5d75916e7adc23a53c28cf654b8d364b5a8c28165484ca8d15592",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",
-    "THIRD_PARTY_NOTICES.md": "210b7f6022261e5859974af040dc18c9ecf251d11537ac31a8765b2650c84e5e",
+    "THIRD_PARTY_NOTICES.md": "290fc1dcdd67a332dc5812a3bdf88edd7f31f166c202a1e708e1d0acef2a9c40",
 }
 S8_SELFTEST_COUNT = 32
 SELFTEST_COUNT = S8_SELFTEST_COUNT + 11

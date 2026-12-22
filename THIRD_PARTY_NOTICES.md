@@ -49,6 +49,50 @@ IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## leancrypto differential harness C sources
+
+The isolated out-of-workspace [differential fuzzing harness](fuzz/README.md)
+(`publish = false`; never linked into `clathrate-core`, `clathrate-sys`, or
+`clathrate-ffi`) compiles `91` SHA-256-pinned C source, header, and `.in`
+template files from `smuellerdd/leancrypto` at commit
+`ae226383c45583ce0718c584a3cba69340ac4aad` (see [fuzz/build.rs](fuzz/build.rs)):
+
+- `89` files carry no separate per-file SPDX tag and are used under the
+  upstream repository's `BSD-3-Clause` option ([LICENSE](https://github.com/smuellerdd/leancrypto/blob/ae226383c45583ce0718c584a3cba69340ac4aad/LICENSE)
+  and [LICENSE.bsd](https://github.com/smuellerdd/leancrypto/blob/ae226383c45583ce0718c584a3cba69340ac4aad/LICENSE.bsd),
+  reproduced above, `Copyright (C) 2022 - 2026, Stephan Mueller <smueller@chronox.de>`).
+- `2` files — [hash/src/hash.c](https://github.com/smuellerdd/leancrypto/blob/ae226383c45583ce0718c584a3cba69340ac4aad/hash/src/hash.c)
+  and [hash/src/hash_alg_status.c](https://github.com/smuellerdd/leancrypto/blob/ae226383c45583ce0718c584a3cba69340ac4aad/hash/src/hash_alg_status.c) —
+  carry explicit `SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause` headers,
+  for which Clathrate elects the permissive `BSD-2-Clause` license:
+
+```text
+Copyright (C) 2022 - 2026, Stephan Mueller <smueller@chronox.de>
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above
+       copyright notice, this list of conditions and the following
+       disclaimer in the documentation and/or other materials provided
+       with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## NIST test data
 
 The [conformance tests](clathrate-core/tests/cryptographic_conformance.rs)

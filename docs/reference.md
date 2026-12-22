@@ -57,11 +57,12 @@ reconciliation after the frozen S8 baseline, see the
 | Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) | `clathrate-core` `cargo check` and `clathrate-ffi --features wasm-js` Clippy cross-check | Headless browser runtime & WebCrypto failure-path execution (`#22`) |
 | Cortex-M4F (`thumbv7em-none-eabihf`) | `clathrate-core` `#![no_std]` Clippy cross-check and `keccak_f1600` release disassembly audit | Actual MCU/emulator execution, entropy source integration, hardware timing, and lifecycle |
 
-The [CI workflow](../.github/workflows/ci.yml) enforces all `11` jobs across
+The [CI workflow](../.github/workflows/ci.yml) enforces all `11` build/test jobs across
 Linux `x86_64`, Linux `ARM64` (`ubuntu-24.04-arm`), macOS `x86_64`
 (`macos-26-intel`) and Windows `x86_64` GitHub-hosted runners, alongside the
-isolated out-of-workspace
-[C `leancrypto` differential and `libFuzzer` harness](../fuzz/README.md).
+required [dependency & license policy workflow](../.github/workflows/dependency-audit.yml)
+(`12` required branch-protection checks total on `main`) and the isolated
+out-of-workspace [C `leancrypto` differential and `libFuzzer` harness](../fuzz/README.md).
 CI execution does not establish physical entropy, stock-kernel VM snapshot
 recovery or multi-architecture hardware qualification; see the
 [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md),
