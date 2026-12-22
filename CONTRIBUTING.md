@@ -61,9 +61,12 @@ while experimental) and pinned files before replacing the public inventory.
 `.github/` workflow and template files are validated without hashing them into
 `docs/assurance/current.sha256`, so Dependabot `github-actions` pull requests
 pass CI automatically. By contrast, `Cargo.lock` updates intentionally fail
-closed until a maintainer reviews the updated crate, refreshes the SBOM in
-[docs/AUDIT_PACKAGE_S8.md](docs/AUDIT_PACKAGE_S8.md) and updates the lockfile
-pin in `tools/s8_audit_verifier.py`. It cannot approve changes to the
+closed until a maintainer reviews the updated crate against the
+[dependency and license policy](docs/dependency-policy.md)
+(`python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny`), refreshes
+the SBOM in [docs/AUDIT_PACKAGE_S8.md](docs/AUDIT_PACKAGE_S8.md) and updates the
+lockfile pin in `tools/s8_audit_verifier.py` and
+`tools/dependency_policy_audit.py`. It cannot approve changes to the
 implementation, including edits to Rustdoc inside pinned source files. Never
 regenerate the historical S8 manifest to suppress a check failure.
 

@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+# Automated Cargo advisory, SPDX license, registry-source, exception-expiry,
+# and pinned C `leancrypto` provenance checks across both `Cargo.lock` and
+# `fuzz/Cargo.lock` (`#26`).
+
+name: Dependency & License Policy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Daily at 06:17 UTC to catch newly published RustSec advisories, yanked
+    # crates, and expiring temporary policy exceptions even when idle.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  dependency-license-audit:
+    name: Advisories, Licenses & Pinned Sources (root + fuzz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Run synthetic pass/failure fixtures and live RustSec + SPDX audit (Cargo.lock & fuzz/Cargo.lock)
+        run: |
+          ROOT_BEFORE="$(sha256sum Cargo.lock | awk '{print $1}')"
+          FUZZ_BEFORE="$(sha256sum fuzz/Cargo.lock | awk '{print $1}')"
+
+          python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny --self-test
+          python3 -BOO tools/dependency_policy_audit.py \
+            --with-cargo-deny \
+            --json-out target/dependency-audit/summary.json
+
+          ROOT_AFTER="$(sha256sum Cargo.lock | awk '{print $1}')"
+          FUZZ_AFTER="$(sha256sum fuzz/Cargo.lock | awk '{print $1}')"
+          if [ "$ROOT_BEFORE" != "$ROOT_AFTER" ] || [ "$FUZZ_BEFORE" != "$FUZZ_AFTER" ]; then
+            echo "error: Cargo lockfiles were modified during dependency audit" >&2
+            exit 1
+          fi
+          git diff --exit-code -- Cargo.lock fuzz/Cargo.lock

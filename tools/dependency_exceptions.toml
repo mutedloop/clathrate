@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+# Time-bounded exception ledger for `deny.toml` (`docs/dependency-policy.md`).
+#
+# `tools/dependency_policy_audit.py` enforces a strict 1-to-1 bijection between
+# `exceptions` below and active exception entries in `deny.toml`
+# (`[advisories].ignore` and `[licenses].exceptions`):
+#
+#   [[exceptions]]
+#   id = "RUSTSEC-YYYY-NNNN"          # Advisory ID, yanked spec `crate@version`, or license spec `crate@version`
+#   kind = "advisory"                 # "advisory" | "yanked" | "license"
+#   workspaces = ["root"]             # Non-empty subset of ["root", "fuzz"]
+#   allow_licenses = []               # Required only when kind == "license" (exact match to deny.toml allow)
+#   owner = "@mutedloop"              # GitHub handle (`@[A-Za-z0-9-]+`) accountable for remediation
+#   expires = "YYYY-MM-DD"            # ISO-8601 UTC date (`as_of <= expires <= as_of + 90 days`)
+#   tracking_issue = "#26"            # `#<number>` or `https://github.com/mutedloop/clathrate/issues/<number>`
+#   rationale = "Explain technical reachability/impact and why immediate upgrade is blocked."
+
+schema_version = 1
+max_expiry_days = 90
+exceptions = []

@@ -175,6 +175,7 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
     "clathrate-sys/tests/entropy_source_model.rs": "be59281b959e0200f4aa00e791e03e9ddebc581d4aa09d468282d221ce049f68",
     "clathrate-sys/tests/vmgenid_snapshot_probe.rs": "5b137c67eedc53ef4a79bc0fbe185c2874a3ac7e7e22e22b076b958a54b076e2",
+    "deny.toml": "3c5b0eefd791177224269a4ea6cbf552075a9c9dd145b9f9194a80b75834232f",
     "fuzz/.gitignore": "21304d2b6a51ad716ebfcf0def767875b3b8b49ccb1d6a53a3a3eb90e954042c",
     "fuzz/Cargo.lock": "e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1",
     "fuzz/Cargo.toml": "f654966ed4e229260081539b484c3fcfaa55675a93cc145a1fe0efd30b680a23",
@@ -186,6 +187,8 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/fuzz_targets/xdrbg_single_chunk.rs": "5752e0251f051e955b2b90748506324e620182820613acf93c857d168e5c6d87",
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
+    "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
+    "tools/dependency_policy_audit.py": "20a0ec2fd6319ba1a97caf668dc4f63ff7422a221563623bbb20e34068b9fc57",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
 }
