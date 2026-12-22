@@ -47,6 +47,21 @@ fn xor_fold_u64_to_u8(w: u64) -> u8 {
     b[0] ^ b[1] ^ b[2] ^ b[3] ^ b[4] ^ b[5] ^ b[6] ^ b[7]
 }
 
+fn arch_advertises_hw_rng() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        std::arch::is_x86_feature_detected!("rdseed")
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        std::arch::is_aarch64_feature_detected!("rand")
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        false
+    }
+}
+
 /// Pure-Rust `#![forbid(unsafe_code)]` FIPS 180-4 SHA-256 digest matching `shasum -a 256`
 /// and NIST `SP800-90B_EntropyAssessment` (`ea_non_iid` / `ea_iid` / `ea_restart`) file hashes.
 fn sha256_digest(data: &[u8]) -> [u8; 32] {
@@ -305,7 +320,11 @@ fn source_model_descriptors_alignment_and_host_capability_contracts() {
         Err(SourceReadError)
     );
 
-    if !CpuHwRngSource::is_available() {
+    if !arch_advertises_hw_rng() {
+        assert!(
+            !CpuHwRngSource::is_available(),
+            "CPU without RDSEED/FEAT_RNG must report CpuHwRngSource unavailable"
+        );
         let mut dirty = [0x5Au8; 16];
         assert_eq!(hw_src.pull_raw_bytes(&mut dirty), Err(SourceReadError));
         assert_eq!(
@@ -321,8 +340,49 @@ fn source_model_descriptors_alignment_and_host_capability_contracts() {
             })
         );
     } else {
-        let mut out = [0u8; 16];
-        assert_eq!(hw_src.pull_raw_bytes(&mut out), Ok(16));
+        // ARMv8.5-A `RNDRRS` (`s3_3_c2_c4_1`, DDI 0487 §D23.2.152) and x86 `RDSEED`
+        // (Intel SDM Vol. 1 §7.3.17.2) force hardware TRNG reseeding / conditioner draws
+        // that legitimately underflow (`PSTATE.Z = 1` / `CF = 0`) across `CpuHwRngSource`'s
+        // non-blocking 1,024-spin retry loop under back-to-back or shared-VM contention.
+        let mut dirty = [0x5Au8; 16];
+        match hw_src.pull_raw_bytes(&mut dirty) {
+            Ok(n) => assert_eq!(n, 16),
+            Err(SourceReadError) => assert_eq!(
+                dirty, [0u8; 16],
+                "transiently depleted CpuHwRngSource must zeroize destination buffer on error"
+            ),
+        }
+
+        let mut unaligned = [0xA5u8; 15];
+        match hw_src.pull_raw_bytes(&mut unaligned) {
+            Ok(n) => {
+                assert_eq!(n, 8, "raw U64 pull must fill exact 8-byte aligned prefix");
+                assert_eq!(
+                    &unaligned[8..],
+                    &[0xA5u8; 7],
+                    "trailing unaligned bytes must remain untouched on raw pull"
+                );
+            }
+            Err(SourceReadError) => assert_eq!(
+                unaligned, [0u8; 15],
+                "transiently depleted CpuHwRngSource must zeroize full buffer on error"
+            ),
+        }
+
+        let mut mon_hw = MonitoredSource::with_standard_health(CpuHwRngSource::new()).unwrap();
+        match mon_hw.ensure_healthy() {
+            Ok(()) => assert_eq!(mon_hw.state(), HealthState::Healthy),
+            Err(HealthError::SourceReadFailed { source_id }) => {
+                assert_eq!(source_id, "cpu-hw-rng");
+                assert!(
+                    !matches!(mon_hw.state(), HealthState::Quarantined(_)),
+                    "transient hardware TRNG underflow must not permanently quarantine source"
+                );
+            }
+            other => {
+                panic!("unexpected MonitoredSource<CpuHwRngSource> startup outcome: {other:?}")
+            }
+        }
     }
 }
 
@@ -381,50 +441,82 @@ fn quorum_profiles_custom_source_limits_and_zero_credit_health_gating() {
     assert_eq!(strict_cfg.quorum.min_healthy_sources, 2);
     assert!(strict_cfg.quorum.require_physical_source);
 
-    let builtin_count = 1
-        + usize::from(CpuJitterSource::is_available())
-        + usize::from(CpuHwRngSource::is_available());
+    let min_builtins = 1 + usize::from(CpuJitterSource::is_available());
+    let max_builtins = min_builtins + usize::from(arch_advertises_hw_rng());
+    let guaranteed_custom = MAX_ACCUMULATOR_SOURCES - max_builtins;
+
+    let make_custom_aux = |seed: u64| {
+        Box::new(
+            MonitoredSource::with_standard_health(CustomAuxSource {
+                id: "custom-aux",
+                kind: SourceKind::NonPhysical,
+                width: SampleWidth::U8,
+                h_mbit: 0,
+                stuck: false,
+                state: seed,
+            })
+            .unwrap(),
+        )
+    };
 
     let mut rbg256 = ClathrateRbg256::new_lazy(def_cfg).unwrap();
     let mut rbg512 = ClathrateRbg512::new_lazy(def_cfg).unwrap();
-    for idx in builtin_count..MAX_ACCUMULATOR_SOURCES {
-        let aux256 = MonitoredSource::with_standard_health(CustomAuxSource {
-            id: "custom-aux",
-            kind: SourceKind::NonPhysical,
-            width: SampleWidth::U8,
-            h_mbit: 0,
-            stuck: false,
-            state: (idx as u64) + 1,
-        })
-        .unwrap();
-        let aux512 = MonitoredSource::with_standard_health(CustomAuxSource {
-            id: "custom-aux",
-            kind: SourceKind::NonPhysical,
-            width: SampleWidth::U8,
-            h_mbit: 0,
-            stuck: false,
-            state: (idx as u64) + 101,
-        })
-        .unwrap();
-        rbg256.add_seed_source(Box::new(aux256)).unwrap();
-        rbg512.add_seed_source(Box::new(aux512)).unwrap();
+    for idx in 0..guaranteed_custom {
+        rbg256
+            .add_seed_source(make_custom_aux((idx as u64) + 1))
+            .unwrap();
+        rbg512
+            .add_seed_source(make_custom_aux((idx as u64) + 101))
+            .unwrap();
     }
 
-    let overflow_src = MonitoredSource::with_standard_health(CustomAuxSource {
-        id: "overflow-aux",
-        kind: SourceKind::NonPhysical,
-        width: SampleWidth::U8,
-        h_mbit: 0,
-        stuck: false,
-        state: 999,
-    })
-    .unwrap();
+    // On CPUs advertising RDSEED/FEAT_RNG, `SourceBundle::new()` inside `new_lazy` attaches
+    // `CpuHwRngSource` iff its point-in-time 1,024-spin probe succeeded (`max_builtins`), or
+    // omits it on transient TRNG underflow (`min_builtins`, leaving 1 open custom slot).
+    if max_builtins > min_builtins {
+        match rbg256.add_seed_source(make_custom_aux(901)) {
+            Ok(()) => {}
+            Err(err) => assert_eq!(
+                err,
+                ClathrateRbgError::TooManyCustomSources {
+                    max: MAX_ACCUMULATOR_SOURCES,
+                }
+            ),
+        }
+        match rbg512.add_seed_source(make_custom_aux(902)) {
+            Ok(()) => {}
+            Err(err) => assert_eq!(
+                err,
+                ClathrateRbgError::TooManyCustomSources {
+                    max: MAX_ACCUMULATOR_SOURCES,
+                }
+            ),
+        }
+    }
+
     assert_eq!(
-        rbg256.add_seed_source(Box::new(overflow_src)),
+        rbg256.add_seed_source(make_custom_aux(999)),
         Err(ClathrateRbgError::TooManyCustomSources {
             max: MAX_ACCUMULATOR_SOURCES,
         })
     );
+    assert_eq!(
+        rbg512.add_seed_source(make_custom_aux(1000)),
+        Err(ClathrateRbgError::TooManyCustomSources {
+            max: MAX_ACCUMULATOR_SOURCES,
+        })
+    );
+
+    let mut cap_out256 = [0u8; 32];
+    let mut cap_out512 = [0u8; 64];
+    rbg256
+        .generate(&mut cap_out256, b"max-sources-256")
+        .unwrap();
+    rbg512
+        .generate(&mut cap_out512, b"max-sources-512")
+        .unwrap();
+    assert_ne!(cap_out256, [0u8; 32]);
+    assert_ne!(cap_out512, [0u8; 64]);
 
     // Stuck 0-mbit auxiliary source MUST still be quarantined by SP 800-90B startup health tests
     // (`effective_h = 250 mbit`) and contribute zero entropy credit when healthy.
@@ -556,6 +648,171 @@ fn quorum_profiles_custom_source_limits_and_zero_credit_health_gating() {
     .unwrap();
     // 96 batches * (8 u64 * 500 = 4,000 nominal mbit) = 384,000 nominal mbit
     assert_eq!(phys_nominal_total, 384_000);
+}
+
+struct TransientHwTrngSource {
+    words_before_underflow: usize,
+    words_emitted: usize,
+    state: u64,
+}
+
+impl EntropySource for TransientHwTrngSource {
+    fn id(&self) -> &'static str {
+        "sim-rndrrs-underflow"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Physical
+    }
+
+    fn alphabet(&self) -> SampleAlphabet {
+        SampleAlphabet::NonBinary
+    }
+
+    fn sample_width(&self) -> SampleWidth {
+        SampleWidth::U64
+    }
+
+    fn min_entropy_mbit_per_sample(&self) -> u32 {
+        4_000
+    }
+
+    fn pull_raw_bytes(&mut self, dest: &mut [u8]) -> Result<usize, SourceReadError> {
+        let aligned = (dest.len() / 8) * 8;
+        if aligned == 0 {
+            return Err(SourceReadError);
+        }
+        for chunk in dest[..aligned].chunks_exact_mut(8) {
+            if self.words_emitted >= self.words_before_underflow {
+                dest.fill(0);
+                return Err(SourceReadError);
+            }
+            self.words_emitted += 1;
+            self.state = self
+                .state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            chunk.copy_from_slice(&self.state.to_le_bytes());
+        }
+        Ok(aligned)
+    }
+}
+
+#[test]
+fn transient_hw_rng_underflow_zeroizes_and_preserves_quorum() {
+    // Reproduces the ARMv8.5 `FEAT_RNG` (`RNDRRS`) transient underflow observed on Azure
+    // `ubuntu-24.04-arm` (`#33`): a single 8-byte probe succeeds, then burst multi-word pulls
+    // (`16 B` or `128 B` startup batches) exhaust the non-blocking retry loop.
+    let mut raw_hw = TransientHwTrngSource {
+        words_before_underflow: 1,
+        words_emitted: 0,
+        state: 0x517C_C1B7_2722_0A95,
+    };
+    let mut probe = [0u8; 8];
+    assert_eq!(raw_hw.pull_raw_bytes(&mut probe), Ok(8));
+
+    let mut dirty = [0xAAu8; 16];
+    assert_eq!(raw_hw.pull_raw_bytes(&mut dirty), Err(SourceReadError));
+    assert_eq!(
+        dirty, [0u8; 16],
+        "underflowing pull must zeroize caller buffer"
+    );
+
+    let mut mon_hw = MonitoredSource::with_standard_health(TransientHwTrngSource {
+        words_before_underflow: 3,
+        words_emitted: 0,
+        state: 0x9E37_79B9_7F4A_7C15,
+    })
+    .unwrap();
+    assert_eq!(
+        mon_hw.ensure_healthy(),
+        Err(HealthError::SourceReadFailed {
+            source_id: "sim-rndrrs-underflow",
+        })
+    );
+    assert!(
+        !matches!(mon_hw.state(), HealthState::Quarantined(_)),
+        "read underflow must not permanently quarantine a transient hardware source"
+    );
+
+    // Default quorum succeeds cleanly via healthy non-physical OS source even when the
+    // optional hardware TRNG underflows during startup/collection.
+    let mut mock_os = MonitoredSource::with_standard_health(CustomAuxSource {
+        id: "mock-os",
+        kind: SourceKind::NonPhysical,
+        width: SampleWidth::U8,
+        h_mbit: 7_500,
+        stuck: false,
+        state: 0x1111_2222,
+    })
+    .unwrap();
+    let mut drbg_default = Xdrbg256::new_unseeded();
+    let credited = instantiate_xdrbg256_from_sources(
+        &mut drbg_default,
+        &mut [&mut mock_os, &mut mon_hw],
+        QuorumPolicy::default(),
+        b"33-default-tolerates-rndrrs-underflow",
+    )
+    .unwrap();
+    assert_eq!(credited, 480_000);
+
+    // Under `strict_hybrid` (`min_healthy_sources: 2, require_physical_source: true`), an
+    // underflowing hardware TRNG neither increments `healthy_contributors` (`QuorumNotMet` with
+    // 1 non-physical source) nor satisfies `require_physical_source` (`PhysicalSourceRequired`
+    // with 2 non-physical sources), whereas a second healthy physical source preserves instantiation.
+    let mut drbg_strict_quorum = Xdrbg256::new_unseeded();
+    let err_quorum = instantiate_xdrbg256_from_sources(
+        &mut drbg_strict_quorum,
+        &mut [&mut mock_os, &mut mon_hw],
+        ClathrateRbgConfig::strict_hybrid().quorum,
+        b"33-strict-rejects-underflowing-2nd-source",
+    )
+    .unwrap_err();
+    assert_eq!(
+        err_quorum,
+        HealthError::QuorumNotMet {
+            healthy_contributors: 1,
+            min_required: 2,
+        }
+    );
+
+    let mut mock_aux_nonphys = MonitoredSource::with_standard_health(CustomAuxSource {
+        id: "mock-aux-nonphys",
+        kind: SourceKind::NonPhysical,
+        width: SampleWidth::U8,
+        h_mbit: 0,
+        stuck: false,
+        state: 0x2222_3333,
+    })
+    .unwrap();
+    let mut drbg_strict_no_phys = Xdrbg256::new_unseeded();
+    let err_no_phys = instantiate_xdrbg256_from_sources(
+        &mut drbg_strict_no_phys,
+        &mut [&mut mock_os, &mut mock_aux_nonphys, &mut mon_hw],
+        ClathrateRbgConfig::strict_hybrid().quorum,
+        b"33-strict-rejects-sole-underflowing-phys",
+    )
+    .unwrap_err();
+    assert_eq!(err_no_phys, HealthError::PhysicalSourceRequired);
+
+    let mut mock_jitter = MonitoredSource::with_standard_health(CustomAuxSource {
+        id: "mock-jitter",
+        kind: SourceKind::Physical,
+        width: SampleWidth::U64,
+        h_mbit: 500,
+        stuck: false,
+        state: 0x3333_4444,
+    })
+    .unwrap();
+    let mut drbg_strict_ok = Xdrbg256::new_unseeded();
+    let strict_credited = instantiate_xdrbg256_from_sources(
+        &mut drbg_strict_ok,
+        &mut [&mut mock_os, &mut mock_jitter, &mut mon_hw],
+        ClathrateRbgConfig::strict_hybrid().quorum,
+        b"33-strict-succeeds-with-healthy-phys",
+    )
+    .unwrap();
+    assert_eq!(strict_credited, 484_000);
 }
 
 const fn mod25_step(idx: u64) -> u64 {
