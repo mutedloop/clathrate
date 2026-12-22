@@ -175,17 +175,17 @@ C_{\text{APT}} = 1 + \min \left\lbrace k \in \lbrace 0, \dots, W \rbrace \;\midd
 3. **Overflow-Free Mode-Normalized Binomial Recurrence**:
    Direct evaluation of $\binom{1024}{512} \approx 2^{1019}$ overflows `u128`. Instead, we locate the binomial mode $m = \lfloor (W + 1) p \rfloor$ and anchor $w_m = 2^{78}$, sweeping outward via the exact ratio of adjacent binomial PMF terms:
 
-   $$
-   w_{j-1} = w_{j} \cdot \frac{j (1 - p)}{(W - j + 1) p}, \qquad w_{j+1} = w_{j} \cdot \frac{(W - j) p}{(j + 1)(1 - p)}
-   $$
+```math
+w_{j-1} = w_j \cdot \frac{j (1 - p)}{(W - j + 1) p}, \qquad w_{j+1} = w_j \cdot \frac{(W - j) p}{(j + 1)(1 - p)}
+```
 
-   **No-Overflow Invariant**: Since $w_m = 2^{78}$ is the maximum PMF term ($w_j \le 2^{78}$ for all $j$), $j \le W \le 1024 < 2^{11}$, and $p_{\text{Q38}}, q_{\text{Q38}} < 2^{38}$, every numerator satisfies:
+**No-Overflow Invariant**: Since $w_m = 2^{78}$ is the maximum PMF term ($w_j \le 2^{78}$ for all $j$), $j \le W \le 1024 < 2^{11}$, and $p_{\text{Q38}}, q_{\text{Q38}} < 2^{38}$, every numerator satisfies:
 
-   $$
-   w_{j} \cdot 1024 \cdot 2^{38} \le 2^{78 + 10 + 38} = 2^{126} < 2^{128} - 1 = \texttt{u128::MAX}
-   $$
+```math
+w_j \cdot 1024 \cdot 2^{38} \le 2^{78 + 10 + 38} = 2^{126} < 2^{128} - 1 = \texttt{u128::MAX}
+```
 
-   And the total weight sum satisfies $\sum_{j=0}^{W} w_j \le 1025 \times 2^{78} < 2^{89} \ll 2^{128}$. Verified against exact rational `math.comb` arithmetic in `sp800_90b_rct_and_apt_reference_cutoffs` (`W=512`: $H=0.5 \to 410$, $H=1 \to 311$, $H=2 \to 177$, $H=4 \to 62$, $H=6 \to 25$, $H=8 \to 13$).
+And the total weight sum satisfies $\sum_{j=0}^{W} w_j \le 1025 \times 2^{78} < 2^{89} \ll 2^{128}$. Verified against exact rational `math.comb` arithmetic in `sp800_90b_rct_and_apt_reference_cutoffs` (`W=512`: $H=0.5 \to 410$, $H=1 \to 311$, $H=2 \to 177$, $H=4 \to 62$, $H=6 \to 25$, $H=8 \to 13$).
 
 ### 3.3 Health Monitor State Machine & Mid-Window Fault Prevention
 
@@ -326,9 +326,9 @@ Furthermore, because $t < s$, the fast-path check $L \ge s$ avoids computing $(-
 At $B = 3 \times 2^{30}$ (`0xC000_0000`, $w = 32$), partitioning $[0, B)$ into $3$ equal buckets of width $2^{30}$ over $N = 60{,}000$ draws ($E = 20{,}000$ per bucket):
 * **Naive `X % B`**: $\Pr[\text{Bucket } 0] = \frac{2 \cdot 2^{30}}{2^{32}} = \frac{1}{2}$, $\Pr[\text{Bucket } 1] = \Pr[\text{Bucket } 2] = \frac{1}{4}$. Expected $\chi^2$:
 
-  $$
-  \mathbb{E}\left[\chi^2_{\text{naive}}\right] = \frac{(30{,}000 - 20{,}000)^2}{20{,}000} + 2 \cdot \frac{(15{,}000 - 20{,}000)^2}{20{,}000} = 5{,}000 + 2{,}500 = 7{,}500
-  $$
+```math
+\mathbb{E}\!\left[\chi^2_{\text{naive}}\right] = \frac{(30{,}000 - 20{,}000)^2}{20{,}000} + 2 \cdot \frac{(15{,}000 - 20{,}000)^2}{20{,}000} = 5{,}000 + 2{,}500 = 7{,}500
+```
 
 * **`clathrate` Lemire (`try_uniform_u32`)**: $\Pr[\text{Bucket } i] = \frac{1}{3}$ exactly, so $\chi^2_{\text{Lemire}} \sim \chi^2_{\text{df}=2}$ with $\mathbb{E}[\chi^2] = 2 \ll 18.42$ ($\alpha = 10^{-4}$).
 
