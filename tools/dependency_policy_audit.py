@@ -14,16 +14,18 @@ Capabilities:
        originates from `crates.io` with a 64-hex SHA-256 checksum and satisfies `deny.toml`'s SPDX policy under
        boolean `AND`/`OR`/`WITH` evaluation (`cargo metadata --locked --all-features`).
      - Cross-checks the separately pinned `smuellerdd/leancrypto` C sources in `fuzz/build.rs` (`91` SHA-256
-       digests + archive SHA-256 + commit) against `THIRD_PARTY_NOTICES.md` (`BSD-3-Clause` election) and
-       confirms runtime workspace crates (`clathrate-core`, `clathrate-sys`, `clathrate-ffi`) compile zero
-       `leancrypto` C code.
-  2. Live RustSec Advisory, Yanked, Ban & Source Scan (`--with-cargo-deny` / `--bootstrap-cargo-deny`):
-     - Bootstraps or verifies the SHA-256-pinned `EmbarkStudios/cargo-deny` `0.22.3` release binary under
-       `target/cargo-deny-bin/` and runs `cargo-deny --locked --all-features --format json check` across both
-       `Cargo.toml` and `fuzz/Cargo.toml`, emitting actionable remediation reports and enforcing per-workspace
-       stale-exception detection (`advisory-not-detected`, `license-exception-not-encountered`).
+       digests + archive SHA-256 + commit) against `THIRD_PARTY_NOTICES.md` (`BSD-3-Clause` for the `89`
+       repository-licensed files + `BSD-2-Clause` for `hash/src/hash.c` and `hash/src/hash_alg_status.c`),
+       verifies per-file `SPDX-License-Identifier:` headers when extracted sources are present, and confirms
+       runtime workspace crates (`clathrate-core`, `clathrate-sys`, `clathrate-ffi`) compile zero `leancrypto`
+       C code.
+  2. Live RustSec Advisory, Yanked, Ban & Source Scan (`--with-cargo-deny`):
+     - Bootstraps and SHA-256-verifies both the pinned `EmbarkStudios/cargo-deny` `0.22.3` release archive and
+       the cached executable on every run before invocation, renders workspace-isolated `deny.toml` configs so
+       `root`-scoped exceptions never suppress `fuzz` findings (or vice versa), and validates complete JSONL
+       diagnostics and per-check summary objects across both `Cargo.toml` and `fuzz/Cargo.toml`.
   3. Synthetic Pass & Failure Regression Suite (`--self-test`):
-     - Exercises 17 deterministic positive and negative fixtures under `python3 -BOO` (19 when end-to-end
+     - Exercises 25 deterministic positive and negative fixtures under `python3 -BOO` (28 when end-to-end
        `cargo-deny --offline` synthetic crate fixtures are enabled via `--with-cargo-deny` or
        `--cargo-deny-bin`).
 """
@@ -58,28 +60,38 @@ EXPECTED_LEANCRYPTO_TARBALL_SHA256 = (
     "a311ef4dc7a3dc38312804f9b20b068b1cdf53981930ce75dc58299a5c489f8d"
 )
 EXPECTED_LEANCRYPTO_FILE_COUNT = 91
+LEANCRYPTO_ELECTED_C_LICENSES: tuple[str, str] = ("BSD-2-Clause", "BSD-3-Clause")
+EXPECTED_LEANCRYPTO_PER_FILE_SPDX: dict[str, str] = {
+    "hash/src/hash.c": "GPL-2.0 OR BSD-2-Clause",
+    "hash/src/hash_alg_status.c": "GPL-2.0 OR BSD-2-Clause",
+}
 
 PINNED_CARGO_DENY_VERSION = "0.22.3"
-PINNED_CARGO_DENY_ARCHIVES: dict[tuple[str, str], tuple[str, str, str]] = {
+# Each entry pins (archive_name, archive_sha256, relative_executable_path, executable_sha256).
+PINNED_CARGO_DENY_ARCHIVES: dict[tuple[str, str], tuple[str, str, str, str]] = {
     ("Linux", "x86_64"): (
         "cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz",
         "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
         "cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny",
+        "5e7b8eeebfd444dad8e949ca7ba2148091fd56e5a7e6464dc59c76a2225f81ad",
     ),
     ("Linux", "aarch64"): (
         "cargo-deny-0.22.3-aarch64-unknown-linux-musl.tar.gz",
         "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d",
         "cargo-deny-0.22.3-aarch64-unknown-linux-musl/cargo-deny",
+        "58d00aa424861c45d4e772bf885ec44e6ce751230406eb92d1c40a9bd9192942",
     ),
     ("Darwin", "arm64"): (
         "cargo-deny-0.22.3-aarch64-apple-darwin.tar.gz",
         "be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9",
         "cargo-deny-0.22.3-aarch64-apple-darwin/cargo-deny",
+        "fe2248c3380ef40b67839a65905134ca592d50d20976635fdd58f9629b191594",
     ),
     ("Windows", "AMD64"): (
         "cargo-deny-0.22.3-x86_64-pc-windows-msvc.tar.gz",
         "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c",
         "cargo-deny-0.22.3-x86_64-pc-windows-msvc/cargo-deny.exe",
+        "634edbb3b40146edad493c73167f40d39f83635488282b2ee16ce122119b2552",
     ),
 }
 
@@ -346,6 +358,14 @@ def load_and_validate_policy(
             detail="deny.toml [licenses].allow must be a non-empty list of SPDX license identifiers.",
             remediation="Specify permitted SPDX identifiers in [licenses].allow.",
         )
+    if len(set(raw_allow)) != len(raw_allow):
+        _fail(
+            category="DUPLICATE_LICENSE_ALLOWLIST_ENTRY",
+            workspace="repository",
+            subject=deny_toml_path.name,
+            detail=f"Duplicate SPDX identifier in [licenses].allow: {raw_allow!r}.",
+            remediation="Deduplicate entries in deny.toml [licenses].allow.",
+        )
     allowed_licenses = set(raw_allow)
     for forbidden_tok in ("GPL", "LGPL", "AGPL", "MPL"):
         if any(forbidden_tok in lic for lic in allowed_licenses):
@@ -482,6 +502,14 @@ def load_and_validate_policy(
                     detail="License exceptions must specify non-empty `allow_licenses = ['SPDX-ID']`.",
                     remediation="List the exact SPDX license identifiers permitted for this crate@version.",
                 )
+            if len(set(raw_al)) != len(raw_al):
+                _fail(
+                    category="DUPLICATE_LICENSE_ALLOWLIST_ENTRY",
+                    workspace="repository",
+                    subject=exc_id,
+                    detail=f"Duplicate SPDX identifier in allow_licenses={raw_al!r}.",
+                    remediation="Deduplicate `allow_licenses` in tools/dependency_exceptions.toml.",
+                )
             allow_lics = tuple(raw_al)
         elif entry.get("allow_licenses") not in (None, []):
             _fail(
@@ -609,6 +637,14 @@ def load_and_validate_policy(
                 detail=f"Unsupported [advisories].ignore entry {raw_ign!r}.",
                 remediation="Specify `id = 'RUSTSEC-...'` or `crate = 'name@X.Y.Z'` with `reason`.",
             )
+        if d_key in deny_keys:
+            _fail(
+                category="DUPLICATE_DENY_EXCEPTION",
+                workspace="repository",
+                subject=d_key[1],
+                detail=f"Duplicate [advisories].ignore entry for {d_key} in {deny_toml_path.name}.",
+                remediation="Keep at most one [advisories].ignore rule per advisory or yanked crate@version.",
+            )
         deny_keys[d_key] = ()
 
     for raw_lexc in lic_cfg.get("exceptions") or []:
@@ -617,6 +653,7 @@ def load_and_validate_policy(
             or not isinstance(raw_lexc.get("crate"), str)
             or not isinstance(raw_lexc.get("allow"), list)
             or not raw_lexc["allow"]
+            or not all(isinstance(x, str) for x in raw_lexc["allow"])
         ):
             _fail(
                 category="UNSTRUCTURED_DENY_LICENSE_EXCEPTION",
@@ -625,7 +662,23 @@ def load_and_validate_policy(
                 detail=f"[licenses].exceptions entry {raw_lexc!r} must define `crate = 'name@X.Y.Z'` and non-empty `allow`.",
                 remediation="Pin `crate = 'name@X.Y.Z'` in deny.toml and add a matching record in tools/dependency_exceptions.toml.",
             )
+        if len(set(raw_lexc["allow"])) != len(raw_lexc["allow"]):
+            _fail(
+                category="DUPLICATE_LICENSE_ALLOWLIST_ENTRY",
+                workspace="repository",
+                subject=raw_lexc["crate"],
+                detail=f"Duplicate SPDX identifier in deny.toml [licenses].exceptions allow={raw_lexc['allow']!r}.",
+                remediation="Deduplicate `allow` in deny.toml [licenses].exceptions.",
+            )
         d_key = ("license", raw_lexc["crate"])
+        if d_key in deny_keys:
+            _fail(
+                category="DUPLICATE_DENY_EXCEPTION",
+                workspace="repository",
+                subject=d_key[1],
+                detail=f"Duplicate [licenses].exceptions entry for {d_key} in {deny_toml_path.name}.",
+                remediation="Keep at most one [licenses].exceptions rule per crate@version.",
+            )
         deny_keys[d_key] = tuple(str(x) for x in raw_lexc["allow"])
 
     missing_in_ledger = sorted(set(deny_keys.keys()) - set(ledger_by_key.keys()))
@@ -837,8 +890,12 @@ def _cargo_metadata_packages(repo_root: Path, manifest_rel: str) -> list[dict]:
     return json.loads(res.stdout).get("packages") or []
 
 
-def verify_leancrypto_c_provenance(repo_root: Path) -> None:
-    """Verify separately pinned non-Cargo `smuellerdd/leancrypto` C sources and BSD-3-Clause notice."""
+def verify_leancrypto_c_provenance(
+    repo_root: Path,
+    *,
+    leancrypto_src_dir: Path | None = None,
+) -> bool:
+    """Verify pinned non-Cargo `smuellerdd/leancrypto` C sources, per-file SPDX headers, and BSD-2/3-Clause notices."""
     build_rs = repo_root / "fuzz/build.rs"
     notices_md = repo_root / "THIRD_PARTY_NOTICES.md"
     if not build_rs.is_file() or not notices_md.is_file():
@@ -880,33 +937,54 @@ def verify_leancrypto_c_provenance(repo_root: Path) -> None:
 
     pairs = re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*,?\s*\)', build_txt)
     rel_paths = [p for p, _ in pairs]
-    if len(pairs) != EXPECTED_LEANCRYPTO_FILE_COUNT or len(set(rel_paths)) != EXPECTED_LEANCRYPTO_FILE_COUNT:
+    rel_path_set = set(rel_paths)
+    if len(pairs) != EXPECTED_LEANCRYPTO_FILE_COUNT or len(rel_path_set) != EXPECTED_LEANCRYPTO_FILE_COUNT:
         _fail(
             category="LEANCRYPTO_FILE_DIGEST_COUNT_MISMATCH",
             workspace="fuzz",
             subject="fuzz/build.rs",
             detail=(
                 f"Expected {EXPECTED_LEANCRYPTO_FILE_COUNT} unique SHA-256-pinned C/header/template files "
-                f"in PINNED_SOURCE_DIGESTS, found {len(pairs)} ({len(set(rel_paths))} unique)."
+                f"in PINNED_SOURCE_DIGESTS, found {len(pairs)} ({len(rel_path_set)} unique)."
             ),
             remediation="Pin the exact transitive C/header closure in fuzz/build.rs by SHA-256.",
         )
 
-    if (
-        EXPECTED_LEANCRYPTO_COMMIT not in notices_txt
-        or "LICENSE.bsd" not in notices_txt
-        or "Copyright (C) 2023 - 2026, Stephan Mueller" not in notices_txt
-        or "Redistributions of source code must retain the above copyright" not in notices_txt
-    ):
+    missing_dual_files = sorted(set(EXPECTED_LEANCRYPTO_PER_FILE_SPDX.keys()) - rel_path_set)
+    if missing_dual_files:
+        _fail(
+            category="LEANCRYPTO_SPDX_MAP_DRIFT",
+            workspace="fuzz",
+            subject="fuzz/build.rs",
+            detail=f"Expected dual-licensed file(s) {missing_dual_files} missing from PINNED_SOURCE_DIGESTS.",
+            remediation="Reconcile EXPECTED_LEANCRYPTO_PER_FILE_SPDX and THIRD_PARTY_NOTICES.md with fuzz/build.rs.",
+        )
+
+    required_notice_fragments = (
+        EXPECTED_LEANCRYPTO_COMMIT,
+        "LICENSE.bsd",
+        "Copyright (C) 2023 - 2026, Stephan Mueller",
+        "3. The name of the author may not be used to endorse or promote",
+        "hash/src/hash.c",
+        "hash/src/hash_alg_status.c",
+        "SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause",
+        "BSD-2-Clause",
+        "Copyright (C) 2022 - 2026, Stephan Mueller",
+    )
+    missing_fragments = [frag for frag in required_notice_fragments if frag not in notices_txt]
+    if missing_fragments:
         _fail(
             category="THIRD_PARTY_NOTICES_DRIFT",
             workspace="repository",
             subject="THIRD_PARTY_NOTICES.md",
             detail=(
-                "THIRD_PARTY_NOTICES.md must cite the exact pinned leancrypto commit "
-                f"{EXPECTED_LEANCRYPTO_COMMIT} and reproduce its elected BSD-3-Clause notice."
+                "THIRD_PARTY_NOTICES.md is missing required leancrypto attribution/license text: "
+                f"{missing_fragments!r}."
             ),
-            remediation="Synchronize THIRD_PARTY_NOTICES.md with fuzz/build.rs under BSD-3-Clause terms.",
+            remediation=(
+                "Ensure THIRD_PARTY_NOTICES.md cites commit "
+                f"{EXPECTED_LEANCRYPTO_COMMIT} and reproduces both elected BSD-3-Clause and BSD-2-Clause notices."
+            ),
         )
 
     # Confirm runtime workspace crates never compile C sources via build.rs or link leancrypto.
@@ -922,13 +1000,204 @@ def verify_leancrypto_c_provenance(repo_root: Path) -> None:
                 remediation="Keep C leancrypto strictly isolated to the out-of-workspace fuzz/ differential harness.",
             )
 
+    resolved_src: Path | None = leancrypto_src_dir
+    if resolved_src is None:
+        env_src = os.environ.get("LEANCRYPTO_SRC_DIR")
+        if env_src:
+            resolved_src = Path(env_src)
+            if not resolved_src.is_dir():
+                _fail(
+                    category="MISSING_LEANCRYPTO_SRC_DIR",
+                    workspace="fuzz",
+                    subject=env_src,
+                    detail="LEANCRYPTO_SRC_DIR environment variable points to a non-existent directory.",
+                    remediation="Point LEANCRYPTO_SRC_DIR to an extracted checkout of the pinned leancrypto commit.",
+                )
+        else:
+            cached = repo_root / "target" / "leancrypto-cache" / f"leancrypto-{EXPECTED_LEANCRYPTO_COMMIT}"
+            if cached.is_dir():
+                resolved_src = cached
+
+    if resolved_src is None:
+        return False
+
+    if not resolved_src.is_dir():
+        _fail(
+            category="MISSING_LEANCRYPTO_SRC_DIR",
+            workspace="fuzz",
+            subject=str(resolved_src),
+            detail="Specified leancrypto source directory does not exist.",
+            remediation="Provide a valid extracted leancrypto source directory.",
+        )
+
+    elected_set = set(LEANCRYPTO_ELECTED_C_LICENSES)
+    observed_file_spdx: dict[str, str] = {}
+    for rel_path, expected_sha in pairs:
+        c_file = resolved_src / rel_path
+        if not c_file.is_file():
+            _fail(
+                category="MISSING_LEANCRYPTO_PINNED_FILE",
+                workspace="fuzz",
+                subject=rel_path,
+                detail=f"Pinned leancrypto file missing under {resolved_src}.",
+                remediation="Re-extract the clean upstream leancrypto archive.",
+            )
+        raw_bytes = c_file.read_bytes()
+        actual_sha = _sha256_bytes(raw_bytes)
+        if actual_sha != expected_sha:
+            _fail(
+                category="LEANCRYPTO_FILE_SHA256_MISMATCH",
+                workspace="fuzz",
+                subject=rel_path,
+                detail=f"SHA-256 mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}.",
+                remediation="Restore unmodified upstream leancrypto sources.",
+            )
+        text = raw_bytes.decode("utf-8", errors="strict")
+        spdx_tags = [
+            re.sub(r"\*+/\s*$", "", m.strip()).strip()
+            for m in re.findall(r"SPDX-License-Identifier:\s*([^\r\n]+)", text)
+        ]
+        if spdx_tags:
+            combined_expr = " AND ".join(f"({t})" if len(spdx_tags) > 1 else t for t in spdx_tags)
+            try:
+                permitted = evaluate_spdx_expression(combined_expr, elected_set)
+            except ValueError as exc:
+                _fail(
+                    category="LEANCRYPTO_INVALID_FILE_SPDX",
+                    workspace="fuzz",
+                    subject=rel_path,
+                    detail=f"Invalid SPDX header {combined_expr!r} in {rel_path}: {exc}",
+                    remediation="Inspect upstream file license header before compiling in fuzz/.",
+                )
+            if not permitted:
+                _fail(
+                    category="LEANCRYPTO_DISALLOWED_FILE_SPDX",
+                    workspace="fuzz",
+                    subject=rel_path,
+                    detail=(
+                        f"File-level SPDX expression {combined_expr!r} in {rel_path} is not satisfied by "
+                        f"elected permissive C licenses {sorted(elected_set)}."
+                    ),
+                    remediation="Do not stage copyleft-only C files; review license terms and update notices if permissive.",
+                )
+            observed_file_spdx[rel_path] = combined_expr
+
+    if observed_file_spdx != EXPECTED_LEANCRYPTO_PER_FILE_SPDX:
+        _fail(
+            category="LEANCRYPTO_UNDECLARED_FILE_SPDX",
+            workspace="fuzz",
+            subject="fuzz/build.rs / THIRD_PARTY_NOTICES.md",
+            detail=(
+                f"Observed per-file SPDX headers {observed_file_spdx} differ from documented map "
+                f"{EXPECTED_LEANCRYPTO_PER_FILE_SPDX}."
+            ),
+            remediation="Document all per-file SPDX headers in THIRD_PARTY_NOTICES.md and EXPECTED_LEANCRYPTO_PER_FILE_SPDX.",
+        )
+
+    return True
+
 
 # ---------------------------------------------------------------------------
-# Pinned `cargo-deny` Bootstrap & JSON Diagnostic Execution
+# Workspace-Isolated `deny.toml` Rendering, `cargo-deny` Integrity & JSONL Audit
 # ---------------------------------------------------------------------------
 
 
-def ensure_pinned_cargo_deny(repo_root: Path, explicit_bin: Path | None = None) -> Path:
+def _format_toml_key(key: str) -> str:
+    if re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        return key
+    return json.dumps(key)
+
+
+def _format_toml_value(val: object) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, str):
+        return json.dumps(val)
+    if isinstance(val, list):
+        return "[" + ", ".join(_format_toml_value(item) for item in val) + "]"
+    if isinstance(val, dict):
+        inner = ", ".join(f"{_format_toml_key(str(k))} = {_format_toml_value(v)}" for k, v in val.items())
+        return "{ " + inner + " }"
+    raise TypeError(f"unsupported TOML value type: {type(val)!r}")
+
+
+def _dump_toml(doc: dict[str, object]) -> str:
+    lines: list[str] = []
+
+    def _emit_table_no_assert(prefix: tuple[str, ...], tbl: dict[str, object]) -> None:
+        scalars = [(k, v) for k, v in tbl.items() if not isinstance(v, dict)]
+        subtables = [(k, v) for k, v in tbl.items() if isinstance(v, dict)]
+        if prefix and (scalars or not subtables):
+            hdr = ".".join(_format_toml_key(part) for part in prefix)
+            lines.append(f"[{hdr}]")
+        for k, v in scalars:
+            lines.append(f"{_format_toml_key(str(k))} = {_format_toml_value(v)}")
+        if scalars or (prefix and not subtables):
+            lines.append("")
+        for k, v in subtables:
+            if not isinstance(v, dict):
+                raise TypeError(f"expected dict subtable for {k!r}")
+            _emit_table_no_assert((*prefix, str(k)), v)
+
+    _emit_table_no_assert((), doc)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_workspace_deny_toml(
+    deny_cfg: dict[str, object],
+    exceptions: list[PolicyException],
+    *,
+    workspace_label: str,
+) -> str:
+    """Render an effective `deny.toml` containing ONLY exceptions scoped to `workspace_label`."""
+    scoped_keys = {
+        (exc.kind, exc.exc_id) for exc in exceptions if workspace_label in exc.workspaces
+    }
+    filtered: dict[str, object] = json.loads(json.dumps(deny_cfg))
+
+    adv_section = filtered.get("advisories")
+    if isinstance(adv_section, dict) and isinstance(adv_section.get("ignore"), list):
+        kept_ignores = []
+        for entry in adv_section["ignore"]:
+            if isinstance(entry, dict):
+                if "id" in entry and ("advisory", str(entry["id"])) in scoped_keys:
+                    kept_ignores.append(entry)
+                elif "crate" in entry and ("yanked", str(entry["crate"])) in scoped_keys:
+                    kept_ignores.append(entry)
+        adv_section["ignore"] = kept_ignores
+
+    lic_section = filtered.get("licenses")
+    if isinstance(lic_section, dict) and isinstance(lic_section.get("exceptions"), list):
+        kept_lexc = []
+        for entry in lic_section["exceptions"]:
+            if isinstance(entry, dict) and ("license", str(entry.get("crate") or "")) in scoped_keys:
+                kept_lexc.append(entry)
+        lic_section["exceptions"] = kept_lexc
+
+    rendered = _dump_toml(filtered)
+    reparsed = tomllib.loads(rendered)
+    if reparsed != filtered:
+        _fail(
+            category="EFFECTIVE_DENY_TOML_ROUNDTRIP_MISMATCH",
+            workspace=workspace_label,
+            subject="deny.toml",
+            detail="Rendered workspace-isolated deny.toml did not round-trip identically through tomllib.",
+            remediation="Inspect deny.toml structure and TOML serializer.",
+        )
+    return rendered
+
+
+def ensure_pinned_cargo_deny(
+    repo_root: Path,
+    explicit_bin: Path | None = None,
+    *,
+    expected_explicit_sha256: str | None = None,
+) -> Path:
+    host_key = (platform.system(), platform.machine())
+    cache_root = (repo_root / "target" / "cargo-deny-bin").resolve()
+
     if explicit_bin is not None:
         if not explicit_bin.is_file():
             _fail(
@@ -936,11 +1205,23 @@ def ensure_pinned_cargo_deny(repo_root: Path, explicit_bin: Path | None = None) 
                 workspace="repository",
                 subject=str(explicit_bin),
                 detail="Specified --cargo-deny-bin path does not exist.",
-                remediation="Pass a valid cargo-deny 0.22.3 binary path or use --bootstrap-cargo-deny.",
+                remediation="Pass a valid cargo-deny 0.22.3 binary path or use --with-cargo-deny.",
             )
         bin_path = explicit_bin
+        req_sha = expected_explicit_sha256 or os.environ.get("CLATHRATE_CARGO_DENY_SHA256")
+        if req_sha is None and bin_path.resolve().is_relative_to(cache_root) and host_key in PINNED_CARGO_DENY_ARCHIVES:
+            req_sha = PINNED_CARGO_DENY_ARCHIVES[host_key][3]
+        if req_sha is not None:
+            actual_bin_sha = _sha256_file(bin_path)
+            if actual_bin_sha != req_sha:
+                _fail(
+                    category="CARGO_DENY_BINARY_SHA256_MISMATCH",
+                    workspace="repository",
+                    subject=str(bin_path),
+                    detail=f"Executable SHA-256 mismatch before invocation: expected {req_sha}, got {actual_bin_sha}.",
+                    remediation="Remove tampered binary or provide the exact verified cargo-deny 0.22.3 executable.",
+                )
     else:
-        host_key = (platform.system(), platform.machine())
         if host_key not in PINNED_CARGO_DENY_ARCHIVES:
             _fail(
                 category="UNSUPPORTED_CARGO_DENY_BOOTSTRAP_HOST",
@@ -952,7 +1233,7 @@ def ensure_pinned_cargo_deny(repo_root: Path, explicit_bin: Path | None = None) 
                     f"--version {PINNED_CARGO_DENY_VERSION}`) and pass `--cargo-deny-bin`."
                 ),
             )
-        archive_name, expected_sha256, rel_exe = PINNED_CARGO_DENY_ARCHIVES[host_key]
+        archive_name, expected_archive_sha256, rel_exe, expected_exe_sha256 = PINNED_CARGO_DENY_ARCHIVES[host_key]
         cache_dir = repo_root / "target" / "cargo-deny-bin" / PINNED_CARGO_DENY_VERSION
         bin_path = cache_dir / rel_exe
         if not bin_path.is_file():
@@ -974,12 +1255,12 @@ def ensure_pinned_cargo_deny(repo_root: Path, explicit_bin: Path | None = None) 
                     remediation="Check network access to github.com or supply pre-installed --cargo-deny-bin.",
                 )
             actual_sha = _sha256_bytes(payload)
-            if actual_sha != expected_sha256:
+            if actual_sha != expected_archive_sha256:
                 _fail(
                     category="CARGO_DENY_SHA256_MISMATCH",
                     workspace="repository",
                     subject=archive_name,
-                    detail=f"SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}.",
+                    detail=f"Archive SHA-256 mismatch: expected {expected_archive_sha256}, got {actual_sha}.",
                     remediation="Abort immediately; do not execute unverified supply-chain binaries.",
                 )
             archive_path.write_bytes(payload)
@@ -1000,6 +1281,23 @@ def ensure_pinned_cargo_deny(repo_root: Path, explicit_bin: Path | None = None) 
                 else:
                     tf.extractall(cache_dir)
 
+        # Always verify cached executable SHA-256 BEFORE spawning `bin_path` (warm or cold cache).
+        actual_exe_sha = _sha256_file(bin_path)
+        if actual_exe_sha != expected_exe_sha256:
+            _fail(
+                category="CARGO_DENY_BINARY_SHA256_MISMATCH",
+                workspace="repository",
+                subject=str(bin_path),
+                detail=(
+                    f"Cached cargo-deny executable SHA-256 mismatch before execution: "
+                    f"expected {expected_exe_sha256}, got {actual_exe_sha}."
+                ),
+                remediation=(
+                    f"Delete corrupted/tampered {cache_dir} so cargo-deny {PINNED_CARGO_DENY_VERSION} is "
+                    "re-fetched from its SHA-256-pinned release archive."
+                ),
+            )
+
     ver_res = subprocess.run([str(bin_path), "--version"], capture_output=True, text=True)
     ver_out = ver_res.stdout.strip()
     expected_prefix = f"cargo-deny {PINNED_CARGO_DENY_VERSION}"
@@ -1018,41 +1316,89 @@ def parse_cargo_deny_json_lines(
     raw_lines: str,
     *,
     workspace_label: str,
-    exceptions: list[PolicyException],
-) -> tuple[list[str], set[tuple[str, str]]]:
-    """Parse `cargo-deny --format json` output into actionable failure messages and unmatched exception keys."""
+    expected_checks: tuple[str, ...] = ("advisories", "bans", "licenses", "sources"),
+) -> list[str]:
+    """Strictly validate `cargo-deny --format json` JSONL output, log errors, and summary counts."""
     failures: list[str] = []
-    unmatched_keys: set[tuple[str, str]] = set()
-    allowed_other_ws: set[tuple[str, str]] = {
-        (exc.kind, exc.exc_id) for exc in exceptions if workspace_label not in exc.workspaces
-    }
+    summary_count = 0
+    summary_fields: dict[str, object] | None = None
 
-    for raw_ln in raw_lines.splitlines():
+    for line_no, raw_ln in enumerate(raw_lines.splitlines(), 1):
         ln = raw_ln.strip()
-        if not ln.startswith("{"):
+        if not ln:
             continue
         try:
             obj = json.loads(ln)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=f"line {line_no}",
+                    detail=f"Non-JSON or truncated line in cargo-deny output ({exc}): {ln[:160]!r}",
+                    remediation="Ensure cargo-deny 0.22.3 runs cleanly with `--format json` without output corruption.",
+                )
+            )
             continue
-        if obj.get("type") != "diagnostic":
+
+        if not isinstance(obj, dict) or obj.get("type") not in {"diagnostic", "summary", "log"}:
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=f"line {line_no}",
+                    detail=f"Unexpected JSON record type in cargo-deny output: {ln[:160]!r}",
+                    remediation="Inspect cargo-deny JSON output schema.",
+                )
+            )
             continue
-        fields = obj.get("fields") or {}
+
+        rec_type = obj["type"]
+        fields = obj.get("fields")
+        if not isinstance(fields, dict):
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=f"line {line_no}",
+                    detail=f"Missing `fields` object on `{rec_type}` record: {ln[:160]!r}",
+                    remediation="Inspect cargo-deny JSON output schema.",
+                )
+            )
+            continue
+
+        if rec_type == "log":
+            level = str(fields.get("level") or "").upper()
+            if level in {"ERROR", "WARN"}:
+                failures.append(
+                    format_policy_failure(
+                        category="CARGO_DENY_LOG_ERROR",
+                        workspace=workspace_label,
+                        subject=f"cargo-deny ({level})",
+                        detail=str(fields.get("message") or ln),
+                        remediation="Resolve cargo-deny configuration, advisory database fetch, or metadata error.",
+                    )
+                )
+            continue
+
+        if rec_type == "summary":
+            summary_count += 1
+            summary_fields = fields
+            continue
+
         severity = str(fields.get("severity") or "")
         code = str(fields.get("code") or "cargo-deny")
         message = str(fields.get("message") or "policy violation")
         labels = fields.get("labels") or []
-        spans = [str(lb.get("span") or "") for lb in labels if lb.get("span")]
+        spans = [str(lb.get("span") or "") for lb in labels if isinstance(lb, dict) and lb.get("span")]
         subject = spans[0] if spans else workspace_label
 
-        if code in {"advisory-not-detected", "yanked-not-detected", "license-exception-not-encountered"}:
-            candidate_kinds = (
-                ("license",) if code == "license-exception-not-encountered" else ("advisory", "yanked")
-            )
-            for ck in candidate_kinds:
-                unmatched_keys.add((ck, subject))
-            if any((ck, subject) in allowed_other_ws for ck in candidate_kinds):
-                continue
+        if code in {
+            "advisory-not-detected",
+            "yanked-not-detected",
+            "unknown-advisory",
+            "license-exception-not-encountered",
+        }:
             failures.append(
                 format_policy_failure(
                     category="STALE_OR_UNMATCHED_EXCEPTION",
@@ -1066,9 +1412,9 @@ def parse_cargo_deny_json_lines(
 
         if severity in {"error", "warning"}:
             advisory = fields.get("advisory") or {}
-            adv_id = advisory.get("id")
-            adv_url = advisory.get("url")
-            adv_title = advisory.get("title")
+            adv_id = advisory.get("id") if isinstance(advisory, dict) else None
+            adv_url = advisory.get("url") if isinstance(advisory, dict) else None
+            adv_title = advisory.get("title") if isinstance(advisory, dict) else None
             extra_notes = "; ".join(str(n) for n in (fields.get("notes") or [])[:3])
             if adv_id:
                 subject = f"{subject} ({adv_id})"
@@ -1094,41 +1440,101 @@ def parse_cargo_deny_json_lines(
                 )
             )
 
-    return failures, unmatched_keys
+    if summary_count != 1 or summary_fields is None:
+        if not failures:
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MISSING_SUMMARY",
+                    workspace=workspace_label,
+                    subject="cargo-deny summary",
+                    detail=f"Expected exactly 1 JSON summary record from cargo-deny, observed {summary_count}.",
+                    remediation="Ensure cargo-deny completes all requested checks and emits its JSON summary record.",
+                )
+            )
+        return failures
+
+    for chk in expected_checks:
+        chk_stats = summary_fields.get(chk)
+        if not isinstance(chk_stats, dict):
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MISSING_CHECK_SUMMARY",
+                    workspace=workspace_label,
+                    subject=chk,
+                    detail=f"cargo-deny JSON summary omitted requested check {chk!r} (got keys {sorted(summary_fields.keys())}).",
+                    remediation=f"Ensure `{chk}` is executed and reported by cargo-deny.",
+                )
+            )
+            continue
+        err_cnt = chk_stats.get("errors")
+        warn_cnt = chk_stats.get("warnings")
+        if type(err_cnt) is not int or err_cnt < 0 or type(warn_cnt) is not int or warn_cnt < 0:
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=chk,
+                    detail=f"Invalid error/warning counts in summary for {chk!r}: {chk_stats!r}.",
+                    remediation="Inspect cargo-deny JSON summary output.",
+                )
+            )
+            continue
+        if (err_cnt > 0 or warn_cnt > 0) and not failures:
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_UNREPORTED_SUMMARY_FAILURE",
+                    workspace=workspace_label,
+                    subject=chk,
+                    detail=f"cargo-deny summary reported errors={err_cnt}, warnings={warn_cnt} on {chk!r} without diagnostic records.",
+                    remediation="Run cargo-deny directly to inspect unreported diagnostics.",
+                )
+            )
+
+    return failures
 
 
 def run_cargo_deny_workspace(
     cargo_deny_bin: Path,
     *,
     repo_root: Path,
-    deny_toml_path: Path,
+    deny_cfg: dict[str, object],
     manifest_rel: str,
     workspace_label: str,
     exceptions: list[PolicyException],
     offline: bool = False,
     checks: tuple[str, ...] = ("advisories", "bans", "licenses", "sources"),
 ) -> dict[str, object]:
-    cmd = [
-        str(cargo_deny_bin),
-        "--locked",
-        "--all-features",
-        "--format",
-        "json",
-        "--config",
-        str(deny_toml_path),
-        "--manifest-path",
-        str(repo_root / manifest_rel),
-    ]
-    if offline:
-        cmd.append("--offline")
-    cmd.extend(["check", "-A", "license-not-encountered", *checks])
+    effective_toml = render_workspace_deny_toml(
+        deny_cfg,
+        exceptions,
+        workspace_label=workspace_label,
+    )
+    with tempfile.TemporaryDirectory() as tmp_cfg_dir:
+        cfg_path = Path(tmp_cfg_dir) / f"deny-{workspace_label}.toml"
+        cfg_path.write_text(effective_toml, encoding="utf-8")
 
-    res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+        cmd = [
+            str(cargo_deny_bin),
+            "--locked",
+            "--all-features",
+            "--format",
+            "json",
+            "--config",
+            str(cfg_path),
+            "--manifest-path",
+            str(repo_root / manifest_rel),
+        ]
+        if offline:
+            cmd.append("--offline")
+        cmd.extend(["check", "-A", "license-not-encountered", *checks])
+
+        res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+
     combined = "\n".join(part for part in (res.stdout, res.stderr) if part)
-    failures, unmatched = parse_cargo_deny_json_lines(
+    failures = parse_cargo_deny_json_lines(
         combined,
         workspace_label=workspace_label,
-        exceptions=exceptions,
+        expected_checks=checks,
     )
     if failures:
         raise PolicyAuditError("\n\n".join(failures))
@@ -1140,10 +1546,11 @@ def run_cargo_deny_workspace(
             detail=combined.strip() or f"cargo-deny exited with status {res.returncode}",
             remediation="Inspect cargo-deny configuration, RustSec advisory DB connectivity, and lockfile state.",
         )
+    scoped_count = sum(1 for exc in exceptions if workspace_label in exc.workspaces)
     return {
         "workspace": workspace_label,
         "manifest": manifest_rel,
-        "unmatched_other_workspace_exceptions": len(unmatched),
+        "scoped_exceptions": scoped_count,
     }
 
 
@@ -1198,7 +1605,7 @@ def audit_repository(
 
     deny_toml = repo_root / "deny.toml"
     exceptions_toml = repo_root / "tools/dependency_exceptions.toml"
-    _, allowed_licenses, exceptions = load_and_validate_policy(deny_toml, exceptions_toml, as_of=as_of)
+    deny_cfg, allowed_licenses, exceptions = load_and_validate_policy(deny_toml, exceptions_toml, as_of=as_of)
 
     root_count = verify_lockfile_sources(
         root_lock,
@@ -1226,7 +1633,7 @@ def audit_repository(
         exceptions=exceptions,
     )
 
-    verify_leancrypto_c_provenance(repo_root)
+    leancrypto_tree_verified = verify_leancrypto_c_provenance(repo_root)
 
     cargo_deny_summary: list[dict[str, object]] = []
     if with_cargo_deny or cargo_deny_bin is not None:
@@ -1235,7 +1642,7 @@ def audit_repository(
             run_cargo_deny_workspace(
                 resolved_bin,
                 repo_root=repo_root,
-                deny_toml_path=deny_toml,
+                deny_cfg=deny_cfg,
                 manifest_rel="Cargo.toml",
                 workspace_label="root",
                 exceptions=exceptions,
@@ -1246,7 +1653,7 @@ def audit_repository(
             run_cargo_deny_workspace(
                 resolved_bin,
                 repo_root=repo_root,
-                deny_toml_path=deny_toml,
+                deny_cfg=deny_cfg,
                 manifest_rel="fuzz/Cargo.toml",
                 workspace_label="fuzz",
                 exceptions=exceptions,
@@ -1260,7 +1667,6 @@ def audit_repository(
     after_root_bytes = root_lock.read_bytes()
     after_fuzz_bytes = fuzz_lock.read_bytes()
     if after_root_bytes != before_root_bytes or after_fuzz_bytes != before_fuzz_bytes:
-        # Restore original bytes if a synthetic test hook mutated a temp copy, then fail closed.
         _fail(
             category="LOCKFILE_MODIFIED_DURING_CHECK",
             workspace="repository",
@@ -1279,6 +1685,8 @@ def audit_repository(
         "active_exceptions": len(exceptions),
         "leancrypto_commit": EXPECTED_LEANCRYPTO_COMMIT,
         "leancrypto_pinned_files": EXPECTED_LEANCRYPTO_FILE_COUNT,
+        "leancrypto_elected_licenses": list(LEANCRYPTO_ELECTED_C_LICENSES),
+        "leancrypto_source_tree_verified": leancrypto_tree_verified,
         "cargo_deny_checked": bool(cargo_deny_summary),
         "cargo_deny_version": PINNED_CARGO_DENY_VERSION if cargo_deny_summary else None,
     }
@@ -1287,6 +1695,62 @@ def audit_repository(
 # ---------------------------------------------------------------------------
 # Synthetic Pass & Failure Self-Test Suite (`python3 -BOO`)
 # ---------------------------------------------------------------------------
+
+SYNTHETIC_FIXTURE_DATE = datetime.date(2026, 12, 22)
+
+SYNTHETIC_CLEAN_DENY_TOML = """\
+[graph]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "MIT", "Unicode-3.0", "NCSA"]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+"""
+
+
+def _synthetic_summary_json(
+    checks: tuple[str, ...] = ("advisories", "bans", "licenses", "sources"),
+    *,
+    errors: int = 0,
+    warnings: int = 0,
+) -> str:
+    return json.dumps(
+        {
+            "type": "summary",
+            "fields": {
+                chk: {"errors": errors, "helps": 0, "notes": 0, "warnings": warnings}
+                for chk in checks
+            },
+        }
+    )
 
 
 def _expect_policy_error(fn: Callable[[], object], expected_substr: str, label: str) -> None:
@@ -1303,12 +1767,19 @@ def _expect_policy_error(fn: Callable[[], object], expected_substr: str, label: 
     raise RuntimeError(f"self-test {label!r} unexpectedly succeeded (expected {expected_substr!r})")
 
 
-def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
-    fixed_date = datetime.date(2026, 12, 22)
+def run_self_tests(
+    repo_root: Path,
+    *,
+    as_of: datetime.date | None = None,
+    cargo_deny_bin: Path | None = None,
+    _include_active_exception_subtest: bool = True,
+) -> int:
+    live_date = as_of or datetime.datetime.now(datetime.timezone.utc).date()
+    syn_date = SYNTHETIC_FIXTURE_DATE
     checks_run = 0
 
-    # 1. Live repository static policy, SPDX, lockfile & leancrypto C provenance pass
-    summary = audit_repository(repo_root, as_of=fixed_date, with_cargo_deny=False)
+    # 1. Live repository static policy, SPDX, lockfile & leancrypto C provenance pass at real `live_date`
+    summary = audit_repository(repo_root, as_of=live_date, with_cargo_deny=False)
     if summary["root_packages"] != 66 or summary["fuzz_packages"] != 13:
         raise RuntimeError(f"unexpected package counts in live baseline: {summary}")
     checks_run += 1
@@ -1323,11 +1794,13 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         "(MIT OR Apache-2.0) AND NCSA",
         "BSD-2-Clause OR Apache-2.0 OR MIT",
         "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+        "GPL-2.0 OR BSD-2-Clause",
     ):
-        if not evaluate_spdx_expression(good_expr, base_allow):
+        if not evaluate_spdx_expression(good_expr, base_allow | {"BSD-2-Clause"}):
             raise RuntimeError(f"expected SPDX expression {good_expr!r} to be accepted")
     for bad_expr in (
         "GPL-3.0-only",
+        "GPL-2.0",
         "LGPL-2.1-or-later",
         "MPL-2.0",
         "(MIT OR Apache-2.0) AND GPL-2.0-only",
@@ -1339,12 +1812,11 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        base_deny_txt = (repo_root / "deny.toml").read_text(encoding="utf-8")
 
-        def _write_pair(deny_extra: str, exc_body: str) -> tuple[Path, Path]:
+        def _write_pair(deny_text: str, exc_body: str) -> tuple[Path, Path]:
             d_p = tmp_dir / "deny.toml"
             e_p = tmp_dir / "dependency_exceptions.toml"
-            d_p.write_text(deny_extra, encoding="utf-8")
+            d_p.write_text(deny_text, encoding="utf-8")
             e_p.write_text(exc_body, encoding="utf-8")
             return d_p, e_p
 
@@ -1375,7 +1847,7 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         checks_run += 1
 
         # 5. Valid time-bounded license exception passes before expiry and satisfies verify_packages_spdx
-        valid_deny = base_deny_txt.replace(
+        valid_deny = SYNTHETIC_CLEAN_DENY_TOML.replace(
             "exceptions = []",
             'exceptions = [{ crate = "synthetic-mpl@1.2.0", allow = ["MPL-2.0"] }]',
         )
@@ -1393,7 +1865,7 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
             'rationale = "Temporary synthetic MPL-2.0 fixture while migration PR is prepared."\n'
         )
         d_path, e_path = _write_pair(valid_deny, valid_exc)
-        _, allow_set, parsed_excs = load_and_validate_policy(d_path, e_path, as_of=fixed_date)
+        parsed_deny_cfg, allow_set, parsed_excs = load_and_validate_policy(d_path, e_path, as_of=syn_date)
         verify_packages_spdx(
             [{"name": "synthetic-mpl", "version": "1.2.0", "license": "MPL-2.0"}],
             workspace_label="root",
@@ -1402,7 +1874,64 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         )
         checks_run += 1
 
-        # 6. Expired exception (`as_of > expires`) fails closed with EXPIRED_EXCEPTION
+        # 6. Workspace-isolated effective deny.toml includes root-only exceptions in `root` and omits them in `fuzz`
+        adv_deny_cfg = tomllib.loads(
+            valid_deny.replace(
+                "ignore = []",
+                'ignore = [{ id = "RUSTSEC-2026-0042", reason = "owner=@mutedloop | expires=2027-02-01 | issue=#26" }]',
+            )
+        )
+        root_only_adv = PolicyException(
+            exc_id="RUSTSEC-2026-0042",
+            kind="advisory",
+            workspaces=("root",),
+            allow_licenses=(),
+            owner="@mutedloop",
+            expires=datetime.date(2027, 2, 1),
+            tracking_issue="#26",
+            rationale="Root-only synthetic advisory exception isolation check.",
+        )
+        combined_excs = [*parsed_excs, root_only_adv]
+        eff_root = tomllib.loads(render_workspace_deny_toml(adv_deny_cfg, combined_excs, workspace_label="root"))
+        eff_fuzz = tomllib.loads(render_workspace_deny_toml(adv_deny_cfg, combined_excs, workspace_label="fuzz"))
+        if (
+            len(eff_root["advisories"]["ignore"]) != 1
+            or len(eff_root["licenses"]["exceptions"]) != 1
+            or eff_fuzz["advisories"]["ignore"] != []
+            or eff_fuzz["licenses"]["exceptions"] != []
+        ):
+            raise RuntimeError(f"workspace isolation filter failed: root={eff_root!r}, fuzz={eff_fuzz!r}")
+        checks_run += 1
+
+        # 7. Duplicate exception entries in `deny.toml` fail closed (`DUPLICATE_DENY_EXCEPTION`)
+        dup_ignore_deny = SYNTHETIC_CLEAN_DENY_TOML.replace(
+            "ignore = []",
+            'ignore = ['
+            '{ id = "RUSTSEC-2026-0042", reason = "first" }, '
+            '{ id = "RUSTSEC-2026-0042", reason = "duplicate" }'
+            "]",
+        )
+        dup_exc_ledger = (
+            "schema_version = 1\n"
+            "max_expiry_days = 90\n"
+            "[[exceptions]]\n"
+            'id = "RUSTSEC-2026-0042"\n'
+            'kind = "advisory"\n'
+            'workspaces = ["root"]\n'
+            'owner = "@mutedloop"\n'
+            'expires = "2027-02-01"\n'
+            'tracking_issue = "#26"\n'
+            'rationale = "Duplicate deny.toml ignore detection check."\n'
+        )
+        d_dup, e_dup = _write_pair(dup_ignore_deny, dup_exc_ledger)
+        _expect_policy_error(
+            lambda: load_and_validate_policy(d_dup, e_dup, as_of=syn_date),
+            "DUPLICATE_DENY_EXCEPTION",
+            "reject_duplicate_deny_ignore",
+        )
+        checks_run += 1
+
+        # 8. Expired exception (`as_of > expires`) fails closed with EXPIRED_EXCEPTION
         _expect_policy_error(
             lambda: load_and_validate_policy(d_path, e_path, as_of=datetime.date(2027, 2, 2)),
             "EXPIRED_EXCEPTION",
@@ -1410,41 +1939,41 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         )
         checks_run += 1
 
-        # 7. Excessive expiry horizon (`> 90 days`) fails closed
+        # 9. Excessive expiry horizon (`> 90 days`) fails closed
         far_exc = valid_exc.replace('expires = "2027-02-01"', 'expires = "2027-06-01"')
         _, e_far = _write_pair(valid_deny, far_exc)
         _expect_policy_error(
-            lambda: load_and_validate_policy(d_path, e_far, as_of=fixed_date),
+            lambda: load_and_validate_policy(d_path, e_far, as_of=syn_date),
             "EXCESSIVE_EXCEPTION_EXPIRY",
             "reject_excessive_horizon",
         )
         checks_run += 1
 
-        # 8. Missing/invalid `@owner` fails closed
+        # 10. Missing/invalid `@owner` fails closed
         bad_owner_exc = valid_exc.replace('owner = "@mutedloop"', 'owner = "unassigned"')
         _, e_owner = _write_pair(valid_deny, bad_owner_exc)
         _expect_policy_error(
-            lambda: load_and_validate_policy(d_path, e_owner, as_of=fixed_date),
+            lambda: load_and_validate_policy(d_path, e_owner, as_of=syn_date),
             "INVALID_EXCEPTION_OWNER",
             "reject_missing_owner_at_prefix",
         )
         checks_run += 1
 
-        # 9. Insufficient rationale fails closed
+        # 11. Insufficient rationale fails closed
         short_rat_exc = valid_exc.replace(
             'rationale = "Temporary synthetic MPL-2.0 fixture while migration PR is prepared."',
             'rationale = "too short"',
         )
         _, e_rat = _write_pair(valid_deny, short_rat_exc)
         _expect_policy_error(
-            lambda: load_and_validate_policy(d_path, e_rat, as_of=fixed_date),
+            lambda: load_and_validate_policy(d_path, e_rat, as_of=syn_date),
             "INSUFFICIENT_EXCEPTION_RATIONALE",
             "reject_short_rationale",
         )
         checks_run += 1
 
-        # 10. Unrecorded ignore in `deny.toml` (missing from `dependency_exceptions.toml`) fails closed
-        unrecorded_deny = base_deny_txt.replace(
+        # 12. Unrecorded ignore in `deny.toml` (missing from `dependency_exceptions.toml`) fails closed
+        unrecorded_deny = SYNTHETIC_CLEAN_DENY_TOML.replace(
             "ignore = []",
             'ignore = [{ id = "RUSTSEC-2026-0001", reason = "owner=@mutedloop | expires=2027-01-15" }]',
         )
@@ -1453,22 +1982,22 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
             "schema_version = 1\nmax_expiry_days = 90\nexceptions = []\n",
         )
         _expect_policy_error(
-            lambda: load_and_validate_policy(d_unrec, e_empty, as_of=fixed_date),
+            lambda: load_and_validate_policy(d_unrec, e_empty, as_of=syn_date),
             "UNRECORDED_DENY_EXCEPTION",
             "reject_unrecorded_deny_ignore",
         )
         checks_run += 1
 
-        # 11. Orphan record in `dependency_exceptions.toml` (missing from `deny.toml`) fails closed
-        d_clean, e_orphan = _write_pair(base_deny_txt, valid_exc)
+        # 13. Orphan record in `dependency_exceptions.toml` (missing from `deny.toml`) fails closed
+        d_clean, e_orphan = _write_pair(SYNTHETIC_CLEAN_DENY_TOML, valid_exc)
         _expect_policy_error(
-            lambda: load_and_validate_policy(d_clean, e_orphan, as_of=fixed_date),
+            lambda: load_and_validate_policy(d_clean, e_orphan, as_of=syn_date),
             "ORPHAN_EXCEPTION_RECORD",
             "reject_orphan_ledger_exception",
         )
         checks_run += 1
 
-        # 12. Stale workspace license exception (crate not in workspace graph) fails closed
+        # 14. Stale workspace license exception (crate not in workspace graph) fails closed
         _expect_policy_error(
             lambda: verify_packages_spdx(
                 [{"name": "other-crate", "version": "0.1.0", "license": "MIT"}],
@@ -1481,7 +2010,7 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         )
         checks_run += 1
 
-        # 13. Untrusted git source in synthetic Cargo.lock fails closed
+        # 15. Untrusted git source in synthetic Cargo.lock fails closed
         bad_lock = tmp_dir / "Cargo.lock"
         bad_lock.write_text(
             'version = 4\n[[package]]\nname = "forked-dep"\nversion = "0.1.0"\n'
@@ -1495,27 +2024,30 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         )
         checks_run += 1
 
-        # 14. Synthetic `cargo-deny --format json` RustSec advisory diagnostic formats actionable report
-        synthetic_adv_json = json.dumps(
-            {
-                "type": "diagnostic",
-                "fields": {
-                    "severity": "error",
-                    "code": "vulnerability",
-                    "message": "Unsoundness in synthetic crate",
-                    "advisory": {
-                        "id": "RUSTSEC-2026-9999",
-                        "title": "Buffer overflow in synthetic-crate",
-                        "url": "https://rustsec.org/advisories/RUSTSEC-2026-9999",
+        # 16. Synthetic `cargo-deny --format json` RustSec advisory diagnostic formats actionable report
+        synthetic_adv_json = (
+            json.dumps(
+                {
+                    "type": "diagnostic",
+                    "fields": {
+                        "severity": "error",
+                        "code": "vulnerability",
+                        "message": "Unsoundness in synthetic crate",
+                        "advisory": {
+                            "id": "RUSTSEC-2026-9999",
+                            "title": "Buffer overflow in synthetic-crate",
+                            "url": "https://rustsec.org/advisories/RUSTSEC-2026-9999",
+                        },
+                        "labels": [{"span": "synthetic-crate 0.4.2", "message": "security vulnerability detected"}],
                     },
-                    "labels": [{"span": "synthetic-crate 0.4.2", "message": "security vulnerability detected"}],
-                },
-            }
+                }
+            )
+            + "\n"
+            + _synthetic_summary_json(errors=1)
         )
-        adv_failures, _ = parse_cargo_deny_json_lines(
+        adv_failures = parse_cargo_deny_json_lines(
             synthetic_adv_json,
             workspace_label="fuzz",
-            exceptions=[],
         )
         if (
             len(adv_failures) != 1
@@ -1526,43 +2058,86 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
             raise RuntimeError(f"unexpected formatted advisory failure: {adv_failures!r}")
         checks_run += 1
 
-        # 15. Workspace-scoped unmatched exception passes on non-targeted workspace and fails on targeted workspace
-        fuzz_only_exc = PolicyException(
-            exc_id="libfuzzer-sys@0.4.13",
-            kind="yanked",
-            workspaces=("fuzz",),
-            allow_licenses=(),
-            owner="@mutedloop",
-            expires=datetime.date(2027, 1, 15),
-            tracking_issue="#26",
-            rationale="Synthetic fuzz-only yanked crate exception scope test.",
+        # 17. Unmatched yanked/advisory/license exception diagnostic in targeted workspace fails closed
+        unmatched_yank_json = (
+            json.dumps(
+                {
+                    "type": "diagnostic",
+                    "fields": {
+                        "severity": "warning",
+                        "code": "yanked-not-detected",
+                        "message": "yanked crate was not encountered",
+                        "labels": [{"span": "libfuzzer-sys@0.4.13", "message": "not encountered"}],
+                    },
+                }
+            )
+            + "\n"
+            + _synthetic_summary_json(warnings=1)
         )
-        unmatched_yank_json = json.dumps(
-            {
-                "type": "diagnostic",
-                "fields": {
-                    "severity": "warning",
-                    "code": "yanked-not-detected",
-                    "message": "yanked crate was not encountered",
-                    "labels": [{"span": "libfuzzer-sys@0.4.13", "message": "not encountered"}],
-                },
-            }
-        )
-        root_f, _ = parse_cargo_deny_json_lines(
-            unmatched_yank_json,
-            workspace_label="root",
-            exceptions=[fuzz_only_exc],
-        )
-        fuzz_f, _ = parse_cargo_deny_json_lines(
-            unmatched_yank_json,
-            workspace_label="fuzz",
-            exceptions=[fuzz_only_exc],
-        )
-        if root_f or len(fuzz_f) != 1 or "STALE_OR_UNMATCHED_EXCEPTION" not in fuzz_f[0]:
-            raise RuntimeError(f"unexpected workspace-scoped unmatched behavior: root={root_f!r}, fuzz={fuzz_f!r}")
+        fuzz_f = parse_cargo_deny_json_lines(unmatched_yank_json, workspace_label="fuzz")
+        if len(fuzz_f) != 1 or "STALE_OR_UNMATCHED_EXCEPTION" not in fuzz_f[0]:
+            raise RuntimeError(f"unexpected unmatched exception behavior: {fuzz_f!r}")
         checks_run += 1
 
-        # 15. `leancrypto` C commit drift between `fuzz/build.rs` and `THIRD_PARTY_NOTICES.md` fails closed
+        # 18. Empty output, truncated/non-JSON output, log ERROR, and omitted check summary all fail closed
+        empty_f = parse_cargo_deny_json_lines("", workspace_label="root")
+        trunc_f = parse_cargo_deny_json_lines("not-json-at-all\n" + _synthetic_summary_json(), workspace_label="root")
+        log_err_f = parse_cargo_deny_json_lines(
+            json.dumps({"type": "log", "fields": {"level": "ERROR", "message": "advisory db failure"}}),
+            workspace_label="root",
+        )
+        partial_sum_f = parse_cargo_deny_json_lines(
+            _synthetic_summary_json(checks=("bans", "licenses")),
+            workspace_label="root",
+            expected_checks=("advisories", "bans", "licenses", "sources"),
+        )
+        if (
+            not any("CARGO_DENY_MISSING_SUMMARY" in x for x in empty_f)
+            or not any("CARGO_DENY_MALFORMED_OUTPUT" in x for x in trunc_f)
+            or not any("CARGO_DENY_LOG_ERROR" in x for x in log_err_f)
+            or not any("CARGO_DENY_MISSING_CHECK_SUMMARY" in x for x in partial_sum_f)
+        ):
+            raise RuntimeError(
+                f"JSONL completeness guardrails failed: empty={empty_f!r}, trunc={trunc_f!r}, "
+                f"log={log_err_f!r}, partial={partial_sum_f!r}"
+            )
+        checks_run += 1
+
+        # 19. Tampered cached `cargo-deny` executable is rejected by SHA-256 BEFORE execution
+        host_key = (platform.system(), platform.machine())
+        if host_key in PINNED_CARGO_DENY_ARCHIVES:
+            _, _, rel_exe, _ = PINNED_CARGO_DENY_ARCHIVES[host_key]
+            tampered_repo = tmp_dir / "tampered_bin_repo"
+            fake_bin = tampered_repo / "target" / "cargo-deny-bin" / PINNED_CARGO_DENY_VERSION / rel_exe
+            fake_bin.parent.mkdir(parents=True, exist_ok=True)
+            sentinel = tmp_dir / "tampered_executed_sentinel"
+            fake_bin.write_text(
+                f"#!/bin/sh\ntouch {str(sentinel)!r}\necho 'cargo-deny {PINNED_CARGO_DENY_VERSION}'\n",
+                encoding="utf-8",
+            )
+            fake_bin.chmod(0o755)
+            _expect_policy_error(
+                lambda: ensure_pinned_cargo_deny(tampered_repo),
+                "CARGO_DENY_BINARY_SHA256_MISMATCH",
+                "reject_tampered_cached_cargo_deny_before_exec",
+            )
+            if sentinel.exists():
+                raise RuntimeError("tampered cached cargo-deny binary was executed before SHA-256 verification!")
+        else:
+            fake_explicit = tmp_dir / "fake_explicit_cargo_deny"
+            fake_explicit.write_bytes(b"corrupted-binary")
+            _expect_policy_error(
+                lambda: ensure_pinned_cargo_deny(
+                    tmp_dir,
+                    fake_explicit,
+                    expected_explicit_sha256="0" * 64,
+                ),
+                "CARGO_DENY_BINARY_SHA256_MISMATCH",
+                "reject_tampered_explicit_cargo_deny_before_exec",
+            )
+        checks_run += 1
+
+        # 20. `leancrypto` C notice drift (`BSD-2-Clause` / commit missing) fails closed
         fake_repo = tmp_dir / "fake_repo"
         (fake_repo / "fuzz").mkdir(parents=True)
         for cname in ("clathrate-core", "clathrate-sys", "clathrate-ffi"):
@@ -1572,49 +2147,167 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
         (fake_repo / "THIRD_PARTY_NOTICES.md").write_text(
             (repo_root / "THIRD_PARTY_NOTICES.md")
             .read_text(encoding="utf-8")
-            .replace(EXPECTED_LEANCRYPTO_COMMIT, "0" * 40),
+            .replace("BSD-2-Clause", "REMOVED-CLAUSE"),
             encoding="utf-8",
         )
         _expect_policy_error(
             lambda: verify_leancrypto_c_provenance(fake_repo),
             "THIRD_PARTY_NOTICES_DRIFT",
-            "reject_leancrypto_notice_drift",
+            "reject_leancrypto_bsd2_notice_drift",
         )
         checks_run += 1
 
-        # 16. Lockfile mutation during audit fails closed (`LOCKFILE_MODIFIED_DURING_CHECK`)
-        mut_repo = tmp_dir / "mut_repo"
-        mut_repo.mkdir()
-        shutil.copy2(repo_root / "Cargo.toml", mut_repo / "Cargo.toml")
-        shutil.copy2(repo_root / "Cargo.lock", mut_repo / "Cargo.lock")
-        shutil.copy2(repo_root / "deny.toml", mut_repo / "deny.toml")
-        shutil.copy2(repo_root / "THIRD_PARTY_NOTICES.md", mut_repo / "THIRD_PARTY_NOTICES.md")
-        (mut_repo / "tools").mkdir()
-        shutil.copy2(repo_root / "tools/dependency_exceptions.toml", mut_repo / "tools/dependency_exceptions.toml")
-        for sub in ("clathrate-core", "clathrate-sys", "clathrate-ffi", "fuzz"):
-            shutil.copytree(
-                repo_root / sub,
-                mut_repo / sub,
-                ignore=shutil.ignore_patterns("target", "corpus", "artifacts"),
+        # 21 & 22. Extracted `leancrypto` C source tree per-file SPDX verification (clean pass + copyleft/undeclared fail)
+        syn_lc_repo = tmp_dir / "syn_lc_repo"
+        (syn_lc_repo / "fuzz").mkdir(parents=True)
+        for cname in ("clathrate-core", "clathrate-sys", "clathrate-ffi"):
+            (syn_lc_repo / cname).mkdir(parents=True)
+            shutil.copy2(repo_root / cname / "Cargo.toml", syn_lc_repo / cname / "Cargo.toml")
+        shutil.copy2(repo_root / "THIRD_PARTY_NOTICES.md", syn_lc_repo / "THIRD_PARTY_NOTICES.md")
+
+        syn_lc_src = tmp_dir / "syn_lc_src"
+        orig_pairs = re.findall(
+            r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*,?\s*\)',
+            (repo_root / "fuzz/build.rs").read_text(encoding="utf-8"),
+        )
+        rewritten_entries: list[str] = []
+        for rel_p, _ in orig_pairs:
+            fp = syn_lc_src / rel_p
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            if rel_p in EXPECTED_LEANCRYPTO_PER_FILE_SPDX:
+                content = f"// SPDX-License-Identifier: {EXPECTED_LEANCRYPTO_PER_FILE_SPDX[rel_p]}\n/* {rel_p} */\n"
+            else:
+                content = f"/* {rel_p} */\n"
+            raw_b = content.encode("utf-8")
+            fp.write_bytes(raw_b)
+            rewritten_entries.append(f'    ("{rel_p}", "{_sha256_bytes(raw_b)}"),')
+
+        def _write_syn_build_rs(entries: list[str]) -> None:
+            (syn_lc_repo / "fuzz/build.rs").write_text(
+                f'const LEANCRYPTO_COMMIT: &str = "{EXPECTED_LEANCRYPTO_COMMIT}";\n'
+                f'const LEANCRYPTO_TARBALL_SHA256: &str = "{EXPECTED_LEANCRYPTO_TARBALL_SHA256}";\n'
+                "const PINNED_SOURCE_DIGESTS: &[(&str, &str)] = &[\n"
+                + "\n".join(entries)
+                + "\n];\n",
+                encoding="utf-8",
             )
 
-        def _touch_lockfile() -> None:
-            with (mut_repo / "Cargo.lock").open("ab") as fh:
-                fh.write(b"\n")
+        _write_syn_build_rs(rewritten_entries)
+        if not verify_leancrypto_c_provenance(syn_lc_repo, leancrypto_src_dir=syn_lc_src):
+            raise RuntimeError("expected verify_leancrypto_c_provenance to verify synthetic C tree")
+        checks_run += 1
 
+        # Mutate `hash/src/hash.c` to copyleft-only `GPL-2.0-only` (updating its hash so SPDX check triggers)
+        gpl_only_bytes = b"// SPDX-License-Identifier: GPL-2.0-only\n"
+        (syn_lc_src / "hash/src/hash.c").write_bytes(gpl_only_bytes)
+        gpl_entries = [
+            f'    ("hash/src/hash.c", "{_sha256_bytes(gpl_only_bytes)}"),'
+            if '"hash/src/hash.c"' in ln
+            else ln
+            for ln in rewritten_entries
+        ]
+        _write_syn_build_rs(gpl_entries)
         _expect_policy_error(
-            lambda: audit_repository(
-                mut_repo,
-                as_of=fixed_date,
-                with_cargo_deny=False,
-                mid_audit_hook=_touch_lockfile,
-            ),
-            "LOCKFILE_MODIFIED_DURING_CHECK",
-            "reject_lockfile_mutation",
+            lambda: verify_leancrypto_c_provenance(syn_lc_repo, leancrypto_src_dir=syn_lc_src),
+            "LEANCRYPTO_DISALLOWED_FILE_SPDX",
+            "reject_leancrypto_copyleft_only_file",
         )
         checks_run += 1
 
-        # Optional 17 & 18: End-to-end `cargo-deny --offline` synthetic Cargo fixture pass & fail
+        # Restore `hash/src/hash.c` and add an undeclared permissive SPDX header on `drng/src/xdrbg.c`
+        orig_hash_c = f"// SPDX-License-Identifier: {EXPECTED_LEANCRYPTO_PER_FILE_SPDX['hash/src/hash.c']}\n/* hash/src/hash.c */\n".encode(
+            "utf-8"
+        )
+        (syn_lc_src / "hash/src/hash.c").write_bytes(orig_hash_c)
+        undeclared_xdrbg = b"// SPDX-License-Identifier: BSD-2-Clause\n/* drng/src/xdrbg.c */\n"
+        (syn_lc_src / "drng/src/xdrbg.c").write_bytes(undeclared_xdrbg)
+        undeclared_entries = [
+            f'    ("drng/src/xdrbg.c", "{_sha256_bytes(undeclared_xdrbg)}"),'
+            if '"drng/src/xdrbg.c"' in ln
+            else ln
+            for ln in rewritten_entries
+        ]
+        _write_syn_build_rs(undeclared_entries)
+        _expect_policy_error(
+            lambda: verify_leancrypto_c_provenance(syn_lc_repo, leancrypto_src_dir=syn_lc_src),
+            "LEANCRYPTO_UNDECLARED_FILE_SPDX",
+            "reject_leancrypto_undeclared_file_spdx",
+        )
+        checks_run += 1
+
+        # Disposable repository copy: lockfile mutation rejected AND active valid exception passes `run_self_tests`
+        if _include_active_exception_subtest:
+            mut_repo = tmp_dir / "mut_repo"
+            mut_repo.mkdir()
+            shutil.copy2(repo_root / "Cargo.toml", mut_repo / "Cargo.toml")
+            shutil.copy2(repo_root / "Cargo.lock", mut_repo / "Cargo.lock")
+            shutil.copy2(repo_root / "deny.toml", mut_repo / "deny.toml")
+            shutil.copy2(repo_root / "THIRD_PARTY_NOTICES.md", mut_repo / "THIRD_PARTY_NOTICES.md")
+            (mut_repo / "tools").mkdir()
+            shutil.copy2(repo_root / "tools/dependency_exceptions.toml", mut_repo / "tools/dependency_exceptions.toml")
+            for sub in ("clathrate-core", "clathrate-sys", "clathrate-ffi", "fuzz"):
+                shutil.copytree(
+                    repo_root / sub,
+                    mut_repo / sub,
+                    ignore=shutil.ignore_patterns("target", "corpus", "artifacts"),
+                )
+
+            def _touch_lockfile() -> None:
+                with (mut_repo / "Cargo.lock").open("ab") as fh:
+                    fh.write(b"\n")
+
+            _expect_policy_error(
+                lambda: audit_repository(
+                    mut_repo,
+                    as_of=syn_date,
+                    with_cargo_deny=False,
+                    mid_audit_hook=_touch_lockfile,
+                ),
+                "LOCKFILE_MODIFIED_DURING_CHECK",
+                "reject_lockfile_mutation",
+            )
+            checks_run += 1
+
+            shutil.copy2(repo_root / "Cargo.lock", mut_repo / "Cargo.lock")
+            active_exp = (live_date + datetime.timedelta(days=30)).isoformat()
+            (mut_repo / "deny.toml").write_text(
+                (repo_root / "deny.toml")
+                .read_text(encoding="utf-8")
+                .replace('    "Unicode-3.0",\n', "")
+                .replace(
+                    "exceptions = []",
+                    'exceptions = [{ crate = "unicode-ident@1.0.27", allow = ["Unicode-3.0"] }]',
+                ),
+                encoding="utf-8",
+            )
+            (mut_repo / "tools/dependency_exceptions.toml").write_text(
+                "schema_version = 1\n"
+                "max_expiry_days = 90\n"
+                "[[exceptions]]\n"
+                'id = "unicode-ident@1.0.27"\n'
+                'kind = "license"\n'
+                'workspaces = ["root"]\n'
+                'allow_licenses = ["Unicode-3.0"]\n'
+                'owner = "@mutedloop"\n'
+                f'expires = "{active_exp}"\n'
+                'tracking_issue = "#26"\n'
+                'rationale = "Verify active repository exceptions pass both audit_repository and run_self_tests."\n',
+                encoding="utf-8",
+            )
+            active_sum = audit_repository(mut_repo, as_of=live_date, with_cargo_deny=False)
+            if active_sum["active_exceptions"] != 1:
+                raise RuntimeError(f"expected 1 active exception in disposable repo, got {active_sum!r}")
+            nested_count = run_self_tests(
+                mut_repo,
+                as_of=live_date,
+                cargo_deny_bin=None,
+                _include_active_exception_subtest=False,
+            )
+            if nested_count < 20:
+                raise RuntimeError(f"unexpected nested run_self_tests count on active-exception repo: {nested_count}")
+            checks_run += 1
+
+        # Optional 25, 26 & 27: End-to-end `cargo-deny --offline` synthetic Cargo fixture pass, fail & workspace isolation
         if cargo_deny_bin is not None:
             syn_ws = tmp_dir / "syn_cargo_ws"
             (syn_ws / "src").mkdir(parents=True)
@@ -1629,12 +2322,13 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
                 check=True,
                 capture_output=True,
             )
-            # 18. End-to-end `cargo-deny --offline` rejects GPL-3.0-only crate without pre-cloned advisory DB
+            clean_cfg_dict = tomllib.loads(SYNTHETIC_CLEAN_DENY_TOML)
+            # 25. End-to-end `cargo-deny --offline` rejects GPL-3.0-only crate without exception
             _expect_policy_error(
                 lambda: run_cargo_deny_workspace(
                     cargo_deny_bin,
                     repo_root=syn_ws,
-                    deny_toml_path=repo_root / "deny.toml",
+                    deny_cfg=clean_cfg_dict,
                     manifest_rel="Cargo.toml",
                     workspace_label="root",
                     exceptions=[],
@@ -1646,14 +2340,12 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
             )
             checks_run += 1
 
-            # 19. End-to-end `cargo-deny --offline` accepts `syn-fixture@0.1.0` when paired with matching exception
-            syn_deny = tmp_dir / "syn_exc_deny.toml"
-            syn_deny.write_text(
-                base_deny_txt.replace(
+            # 26. End-to-end `cargo-deny --offline` accepts `syn-fixture@0.1.0` in `root` with `workspaces = ["root"]`
+            syn_exc_cfg = tomllib.loads(
+                SYNTHETIC_CLEAN_DENY_TOML.replace(
                     "exceptions = []",
                     'exceptions = [{ crate = "syn-fixture@0.1.0", allow = ["GPL-3.0-only"] }]',
-                ),
-                encoding="utf-8",
+                )
             )
             syn_exc_obj = PolicyException(
                 exc_id="syn-fixture@0.1.0",
@@ -1663,17 +2355,34 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
                 owner="@mutedloop",
                 expires=datetime.date(2027, 1, 15),
                 tracking_issue="#26",
-                rationale="Synthetic end-to-end cargo-deny exception pass check.",
+                rationale="Synthetic end-to-end cargo-deny workspace-isolated exception check.",
             )
             run_cargo_deny_workspace(
                 cargo_deny_bin,
                 repo_root=syn_ws,
-                deny_toml_path=syn_deny,
+                deny_cfg=syn_exc_cfg,
                 manifest_rel="Cargo.toml",
                 workspace_label="root",
                 exceptions=[syn_exc_obj],
                 offline=True,
                 checks=("bans", "licenses", "sources"),
+            )
+            checks_run += 1
+
+            # 27. End-to-end workspace isolation: the exact same `workspaces = ["root"]` exception does NOT suppress `fuzz`!
+            _expect_policy_error(
+                lambda: run_cargo_deny_workspace(
+                    cargo_deny_bin,
+                    repo_root=syn_ws,
+                    deny_cfg=syn_exc_cfg,
+                    manifest_rel="Cargo.toml",
+                    workspace_label="fuzz",
+                    exceptions=[syn_exc_obj],
+                    offline=True,
+                    checks=("bans", "licenses", "sources"),
+                ),
+                "CARGO_DENY_",
+                "cargo_deny_e2e_root_exception_rejected_in_fuzz",
             )
             checks_run += 1
 
@@ -1732,10 +2441,10 @@ def main(argv: list[str] | None = None) -> int:
             resolved_deny = ensure_pinned_cargo_deny(repo_root, args.cargo_deny_bin)
 
         if args.self_test:
-            count = run_self_tests(repo_root, cargo_deny_bin=resolved_deny)
+            count = run_self_tests(repo_root, as_of=as_of, cargo_deny_bin=resolved_deny)
             print(
                 f"dependency_policy_audit self-test passed: {count} positive/negative SPDX, "
-                "exception-expiry, lockfile, leancrypto & cargo-deny regressions OK"
+                "workspace-isolation, exception-expiry, lockfile, leancrypto & cargo-deny regressions OK"
             )
             return 0
 
@@ -1764,6 +2473,7 @@ def main(argv: list[str] | None = None) -> int:
 
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
+        elected_c = ", ".join(summary["leancrypto_elected_licenses"])
         with Path(step_summary).open("a", encoding="utf-8") as fh:
             fh.write(
                 "### Dependency & License Policy Audit Passed\n\n"
@@ -1771,14 +2481,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"- **Isolated fuzz workspace (`fuzz/Cargo.lock`)**: `{summary['fuzz_packages']}` packages verified (`{summary['fuzz_lock_sha256'][:16]}...`)\n"
                 f"- **Permitted SPDX set**: `{', '.join(summary['allowed_spdx_licenses'])}`\n"
                 f"- **Active temporary exceptions**: `{summary['active_exceptions']}` (as of `{summary['as_of']}`)\n"
-                f"- **Pinned `leancrypto` C provenance**: `{summary['leancrypto_commit'][:12]}` (`{summary['leancrypto_pinned_files']}` SHA-256-pinned files, `BSD-3-Clause`)\n"
+                f"- **Pinned `leancrypto` C provenance**: `{summary['leancrypto_commit'][:12]}` (`{summary['leancrypto_pinned_files']}` SHA-256-pinned files; elected `{elected_c}`)\n"
                 f"- **Live `cargo-deny` scan**: `{summary['cargo_deny_version'] or 'static-only'}`\n"
             )
 
     print(
         f"Verified dependency & license policy (root={summary['root_packages']} crates, "
         f"fuzz={summary['fuzz_packages']} crates, exceptions={summary['active_exceptions']}, "
-        f"leancrypto={summary['leancrypto_pinned_files']} pinned C files, "
+        f"leancrypto={summary['leancrypto_pinned_files']} pinned C files [{'/'.join(summary['leancrypto_elected_licenses'])}], "
         f"cargo_deny={summary['cargo_deny_version'] or 'skipped'}) OK"
     )
     return 0
