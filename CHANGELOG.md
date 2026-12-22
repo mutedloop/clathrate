@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added a separate non-blocking scheduled and manually dispatchable macOS ARM64
+  GitHub Actions workflow ([`.github/workflows/macos-arm64.yml`](.github/workflows/macos-arm64.yml))
+  for reviewed `main`-branch code alongside required `macos-26-intel` CI,
+  recording native `Darwin arm64` / `aarch64-apple-darwin` host details, running
+  locked workspace Clippy, debug/release tests, `--no-default-features`,
+  documentation examples, and deterministic C `leancrypto` differential tests,
+  and classifying runner allocation timeouts separately from test failures (`#23`).
 - Hardened `clathrate-sys/tests/entropy_source_model.rs` for architectural
   ARMv8.5 `FEAT_RNG` (`RNDRRS`) and x86 `RDSEED` transient hardware-TRNG
   reseed underflow (`PSTATE.Z = 1` / `CF = 0`) observed on `FEAT_RNG`-enabled

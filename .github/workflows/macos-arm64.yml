@@ -1,0 +1,384 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+# Non-blocking native Apple Silicon (aarch64-apple-darwin) assurance workflow.
+#
+# Required pull-request and main-branch gating uses `macos-26-intel` inside
+# `.github/workflows/ci.yml` so GitHub-hosted Apple Silicon runner capacity
+# shortages never block pull requests. This workflow runs daily off-peak and on
+# manual `workflow_dispatch` against reviewed `main`-branch code, and explicitly
+# classifies unallocated runner timeouts (`runner_id=0`, `0` steps executed)
+# separately from Clippy or test failures.
+
+name: macOS ARM64 (Non-Blocking)
+
+on:
+  schedule:
+    # Daily at 09:23 UTC (off-peak for hosted macOS capacity; avoids :00 cron spikes).
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'GitHub-hosted Apple Silicon runner label'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-26
+          - macos-15
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos_arm64:
+    name: Test & Lint (${{ inputs.runner || 'macos-latest' }}, Apple Silicon)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 30
+    outputs:
+      runner_allocated: ${{ steps.os_probe.outputs.runner_allocated }}
+      host_os: ${{ steps.os_probe.outputs.host_os }}
+      host_arch: ${{ steps.os_probe.outputs.host_arch }}
+      feat_rng: ${{ steps.os_probe.outputs.feat_rng }}
+      rust_host: ${{ steps.toolchain_probe.outputs.rust_host }}
+      rustc_version: ${{ steps.toolchain_probe.outputs.rustc_version }}
+      failure_stage: ${{ steps.stage_summary.outputs.failure_stage }}
+    steps:
+      - name: Record runner allocation, OS, and native arm64 architecture
+        id: os_probe
+        env:
+          RUNNER_LABEL: ${{ inputs.runner || 'macos-latest' }}
+        run: |
+          # Record runner acquisition immediately before any network or assertion step.
+          echo "runner_allocated=true" >> "$GITHUB_OUTPUT"
+
+          SYS_NAME="$(uname -s | tr -d '\r\n')"
+          ARCH="$(uname -m | tr -d '\r\n')"
+          KERNEL_REL="$(uname -r | tr -d '\r\n')"
+          SW_PRODUCT="$(sw_vers -productName | tr -d '\r\n')"
+          SW_VERSION="$(sw_vers -productVersion | tr -d '\r\n')"
+          SW_BUILD="$(sw_vers -buildVersion | tr -d '\r\n')"
+          PROC_TRANSLATED="$(sysctl -n sysctl.proc_translated 2>/dev/null | tr -d '\r\n' || true)"
+          PROC_TRANSLATED="${PROC_TRANSLATED:-0}"
+          HW_ARM64="$(sysctl -n hw.optional.arm64 2>/dev/null | tr -d '\r\n' || true)"
+          HW_ARM64="${HW_ARM64:-0}"
+          CPU_BRAND="$(sysctl -n machdep.cpu.brand_string 2>/dev/null | tr -d '\r\n' || true)"
+          CPU_BRAND="${CPU_BRAND:-Apple Silicon VM}"
+          PAGE_SIZE="$(getconf PAGESIZE | tr -d '\r\n')"
+          FEAT_RNG_RAW="$(sysctl -n hw.optional.arm.FEAT_RNG 2>/dev/null | tr -d '\r\n' || true)"
+          if [ "$FEAT_RNG_RAW" = "1" ]; then
+            FEAT_RNG_STATUS="advertised (hw.optional.arm.FEAT_RNG=1)"
+          else
+            FEAT_RNG_STATUS="absent/unadvertised (CpuHwRngSource fail-closed path active; hardware matrix tracked in #24)"
+          fi
+
+          HOST_OS="${SW_PRODUCT} ${SW_VERSION} (${SW_BUILD}), Darwin ${KERNEL_REL}"
+          HOST_ARCH="${ARCH} (${CPU_BRAND}, page_size=${PAGE_SIZE}B, proc_translated=${PROC_TRANSLATED})"
+          printf 'host_os=%s\n' "$HOST_OS" >> "$GITHUB_OUTPUT"
+          printf 'host_arch=%s\n' "$HOST_ARCH" >> "$GITHUB_OUTPUT"
+          printf 'feat_rng=%s\n' "$FEAT_RNG_STATUS" >> "$GITHUB_OUTPUT"
+
+          echo "Requested runner label: $RUNNER_LABEL"
+          echo "Runner name: ${RUNNER_NAME:-unknown}"
+          echo "Host OS: $HOST_OS"
+          echo "Host architecture: $HOST_ARCH"
+          echo "ARMv8.5 FEAT_RNG (RNDRRS): $FEAT_RNG_STATUS"
+
+          if [ "$SYS_NAME" != "Darwin" ] || [ "$ARCH" != "arm64" ] || [ "$HW_ARM64" != "1" ] || [ "$PROC_TRANSLATED" != "0" ]; then
+            echo "error: expected native Darwin arm64 execution (proc_translated=0), got sys=$SYS_NAME arch=$ARCH hw.optional.arm64=$HW_ARM64 proc_translated=$PROC_TRANSLATED" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install stable Rust toolchain
+        id: rust_setup
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Verify aarch64-apple-darwin Rust & Clang sanitizer toolchains
+        id: toolchain_probe
+        env:
+          RUNNER_LABEL: ${{ inputs.runner || 'macos-latest' }}
+          HOST_OS: ${{ steps.os_probe.outputs.host_os }}
+          HOST_ARCH: ${{ steps.os_probe.outputs.host_arch }}
+          FEAT_RNG_STATUS: ${{ steps.os_probe.outputs.feat_rng }}
+        run: |
+          HOST_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }' | tr -d '\r\n')"
+          RUSTC_VER="$(rustc -V | tr -d '\r\n')"
+          CLANG_VER="$(clang --version | head -n 1 | tr -d '\r\n')"
+          PYTHON_VER="$(python3 --version | tr -d '\r\n')"
+
+          printf 'rust_host=%s\n' "$HOST_TRIPLE" >> "$GITHUB_OUTPUT"
+          printf 'rustc_version=%s\n' "$RUSTC_VER" >> "$GITHUB_OUTPUT"
+
+          rustc -vV
+          cargo -V
+          clang --version
+          python3 --version
+
+          if [ "$HOST_TRIPLE" != "aarch64-apple-darwin" ]; then
+            echo "error: expected Rust host triple aarch64-apple-darwin, got $HOST_TRIPLE" >&2
+            exit 1
+          fi
+
+          probe_dir="$(mktemp -d)"
+          trap 'rm -rf "$probe_dir"' EXIT
+          printf 'int main() { return 0; }\n' > "$probe_dir/probe.cpp"
+          c++ -std=c++17 -fsanitize=address,undefined "$probe_dir/probe.cpp" -o "$probe_dir/probe"
+          "$probe_dir/probe"
+
+          {
+            echo "### Native Apple Silicon Host & Toolchain Evidence"
+            echo ""
+            echo "| Property | Observed Value |"
+            echo "| --- | --- |"
+            echo "| Runner label | \`$RUNNER_LABEL\` (\`${RUNNER_NAME:-hosted}\`) |"
+            echo "| OS | \`$HOST_OS\` |"
+            echo "| Native architecture | \`$HOST_ARCH\` |"
+            echo "| Rust target / version | \`$HOST_TRIPLE\` (\`$RUSTC_VER\`) |"
+            echo "| C/C++ ABI & ASan compiler | \`$CLANG_VER\` |"
+            echo "| Python | \`$PYTHON_VER\` |"
+            echo "| ARMv8.5 \`FEAT_RNG\` (\`RNDRRS\`) | $FEAT_RNG_STATUS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clippy (-D warnings)
+        id: clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run workspace test suite (KATs, SP 800-90B, Darwin getentropy/VM_INHERIT_ZERO/mlock, C/C++ ABI)
+        id: test_debug
+        run: cargo test --locked --workspace -- --nocapture
+
+      - name: Release, standalone no-default-features, docs examples & C leancrypto differential
+        id: test_release
+        run: |
+          cargo test --locked --workspace --release
+          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+            cargo test --locked -p "$crate" --no-default-features || exit 1
+          done
+          bash tools/check_examples.sh
+          cargo test --manifest-path fuzz/Cargo.toml --locked --release
+
+      - name: Record step-level outcome
+        id: stage_summary
+        if: always()
+        env:
+          OUT_OS_PROBE: ${{ steps.os_probe.outcome }}
+          OUT_CHECKOUT: ${{ steps.checkout.outcome }}
+          OUT_RUST_SETUP: ${{ steps.rust_setup.outcome }}
+          OUT_TOOLCHAIN: ${{ steps.toolchain_probe.outcome }}
+          OUT_CLIPPY: ${{ steps.clippy.outcome }}
+          OUT_TEST_DEBUG: ${{ steps.test_debug.outcome }}
+          OUT_TEST_RELEASE: ${{ steps.test_release.outcome }}
+        run: |
+          stage="none"
+          for pair in \
+            "os_probe:$OUT_OS_PROBE" \
+            "checkout:$OUT_CHECKOUT" \
+            "rust_setup:$OUT_RUST_SETUP" \
+            "toolchain_probe:$OUT_TOOLCHAIN" \
+            "clippy:$OUT_CLIPPY" \
+            "test_debug:$OUT_TEST_DEBUG" \
+            "test_release:$OUT_TEST_RELEASE"; do
+            name="${pair%%:*}"
+            outcome="${pair#*:}"
+            if [ "$outcome" != "success" ]; then
+              stage="${name} (${outcome})"
+              break
+            fi
+          done
+          printf 'failure_stage=%s\n' "$stage" >> "$GITHUB_OUTPUT"
+
+  triage_outcome:
+    name: Classify Run Outcome (Runner Allocation vs Test Result)
+    needs: [macos_arm64]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Distinguish runner allocation failures from Clippy/test failures
+        env:
+          TARGET_REF: ${{ github.ref }}
+          RUNNER_LABEL: ${{ inputs.runner || 'macos-latest' }}
+          NEEDS_RESULT: ${{ needs.macos_arm64.result }}
+          RUNNER_ALLOCATED: ${{ needs.macos_arm64.outputs.runner_allocated }}
+          HOST_OS: ${{ needs.macos_arm64.outputs.host_os }}
+          HOST_ARCH: ${{ needs.macos_arm64.outputs.host_arch }}
+          RUST_HOST: ${{ needs.macos_arm64.outputs.rust_host }}
+          RUSTC_VERSION: ${{ needs.macos_arm64.outputs.rustc_version }}
+          FAILURE_STAGE: ${{ needs.macos_arm64.outputs.failure_stage }}
+          API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SERVER_URL: ${{ github.server_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -BOO - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          import urllib.request
+
+          target_ref = os.environ.get("TARGET_REF", "")
+          runner_label = os.environ.get("RUNNER_LABEL", "macos-latest")
+          needs_result = os.environ.get("NEEDS_RESULT", "")
+          allocated = os.environ.get("RUNNER_ALLOCATED", "") == "true"
+          host_os = os.environ.get("HOST_OS", "") or "not recorded"
+          host_arch = os.environ.get("HOST_ARCH", "") or "not recorded"
+          rust_host = os.environ.get("RUST_HOST", "") or "not recorded"
+          rustc_version = os.environ.get("RUSTC_VERSION", "") or "not recorded"
+          failure_stage = os.environ.get("FAILURE_STAGE", "") or "unknown"
+          api_url = os.environ.get("API_URL", "https://api.github.com").rstrip("/")
+          repo = os.environ.get("REPO", "mutedloop/clathrate")
+          run_id = os.environ.get("RUN_ID", "")
+          run_attempt = os.environ.get("RUN_ATTEMPT", "1")
+          server_url = os.environ.get("SERVER_URL", "https://github.com").rstrip("/")
+          token = os.environ.get("GH_TOKEN", "")
+          run_url = f"{server_url}/{repo}/actions/runs/{run_id}" if run_id else ""
+
+          job_meta = None
+          if run_id and token:
+              url = f"{api_url}/repos/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      payload = json.loads(resp.read().decode("utf-8"))
+                  for job in payload.get("jobs", []):
+                      if "Apple Silicon" in job.get("name", ""):
+                          job_meta = job
+                          break
+              except Exception as exc:
+                  print(f"note: optional Actions Jobs API lookup unavailable ({exc})", file=sys.stderr)
+
+          api_runner_id = job_meta.get("runner_id") if job_meta else None
+          api_runner_name = (job_meta.get("runner_name") or "") if job_meta else ""
+          api_steps_count = len(job_meta.get("steps") or []) if job_meta else None
+          api_conclusion = (job_meta.get("conclusion") or needs_result) if job_meta else needs_result
+
+          api_confirmed_unallocated = (
+              job_meta is not None
+              and not api_runner_id
+              and api_runner_name == ""
+              and api_steps_count == 0
+          )
+
+          exit_code = 0
+          if target_ref != "refs/heads/main":
+              classification = "SKIPPED_NON_MAIN_REF"
+              verdict = (
+                  f"Skipped Apple Silicon job because `{target_ref}` is not `refs/heads/main`; "
+                  "this workflow runs reviewed `main`-branch code only."
+              )
+              print(f"::notice title=Skipped Non-Main Ref::{verdict}")
+          elif needs_result == "success" and allocated:
+              classification = "SUCCESS"
+              verdict = (
+                  f"Native Apple Silicon Clippy, debug/release workspace tests, `--no-default-features`, "
+                  f"documentation examples, and deterministic C `leancrypto` differential tests passed "
+                  f"on `{runner_label}` ({host_os}; {rust_host})."
+              )
+              print(f"::notice title=macOS ARM64 Native CI Passed::{verdict}")
+          elif not allocated and (api_confirmed_unallocated or (job_meta is None and needs_result == "cancelled")):
+              classification = "RUNNER_ALLOCATION_FAILURE"
+              verdict = (
+                  f"GitHub-hosted Apple Silicon pool did not allocate a `{runner_label}` runner before "
+                  f"queue termination (runner_id={api_runner_id!r}, runner_name={api_runner_name!r}, "
+                  f"steps_executed={api_steps_count!r}, job_conclusion={api_conclusion!r}). "
+                  "No Clathrate build, Clippy, or test step ran or failed."
+              )
+              print(
+                  f"::warning title=Runner Allocation Failure (No Tests Executed)::{verdict} "
+                  f"Retry with: gh workflow run macos-arm64.yml --repo {repo} --ref main "
+                  f"(or add -f runner=macos-15)."
+              )
+          elif allocated and needs_result == "cancelled":
+              classification = "CANCELLED_DURING_EXECUTION"
+              verdict = (
+                  f"Apple Silicon runner was allocated ({host_os}), then cancelled during `{failure_stage}`."
+              )
+              print(f"::warning title=macOS ARM64 Run Cancelled During Execution::{verdict}")
+          else:
+              classification = "TEST_OR_BUILD_FAILURE"
+              exit_code = 1
+              stage_desc = failure_stage if allocated else f"runner_setup_before_os_probe (conclusion={api_conclusion})"
+              verdict = (
+                  f"Apple Silicon runner was allocated (runner_name={api_runner_name or 'allocated'!r}, "
+                  f"os={host_os!r}) and failed at stage `{stage_desc}`."
+              )
+              print(
+                  f"::error title=macOS ARM64 Test or Build Failure::{verdict} "
+                  f"Inspect logs with: gh run view {run_id} --repo {repo} --log-failed"
+              )
+
+          lines = [
+              "### macOS ARM64 Non-Blocking Outcome Classification",
+              "",
+              f"- **Classification**: `{classification}`",
+              f"- **Summary**: {verdict}",
+              f"- **Requested runner label**: `{runner_label}`",
+              f"- **Job result**: `{needs_result}` (`runner_allocated={allocated}`, `runner_id={api_runner_id}`, `steps_executed={api_steps_count}`)",
+          ]
+          if allocated:
+              lines.extend(
+                  [
+                      f"- **Host OS**: `{host_os}`",
+                      f"- **Host architecture**: `{host_arch}`",
+                      f"- **Rust target**: `{rust_host}` (`{rustc_version}`)",
+                      f"- **First non-passing stage**: `{failure_stage}`",
+                  ]
+              )
+          if classification in {"RUNNER_ALLOCATION_FAILURE", "CANCELLED_DURING_EXECUTION", "TEST_OR_BUILD_FAILURE"}:
+              rerun_cmd = (
+                  f"gh run rerun {run_id} --repo {repo} --failed"
+                  if classification == "TEST_OR_BUILD_FAILURE"
+                  else f"gh run rerun {run_id} --repo {repo}"
+              )
+              lines.extend(
+                  [
+                      "",
+                      "#### Rerun / Manual Dispatch Commands",
+                      "",
+                      "```sh",
+                      rerun_cmd,
+                      f"gh workflow run macos-arm64.yml --repo {repo} --ref main",
+                      f"gh workflow run macos-arm64.yml --repo {repo} --ref main -f runner=macos-15",
+                      "```",
+                  ]
+              )
+          if run_url:
+              lines.append(f"\nRun URL: {run_url}")
+
+          report = "\n".join(lines) + "\n"
+          print(report)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as fh:
+                  fh.write(report)
+
+          sys.exit(exit_code)
+          PY
