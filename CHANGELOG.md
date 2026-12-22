@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Hardened `clathrate-sys/tests/entropy_source_model.rs` for architectural
+  ARMv8.5 `FEAT_RNG` (`RNDRRS`) and x86 `RDSEED` transient hardware-TRNG
+  reseed underflow (`PSTATE.Z = 1` / `CF = 0`) observed on `FEAT_RNG`-enabled
+  `ubuntu-24.04-arm` runners, adding deterministic transient-underflow quorum
+  and buffer-zeroization regressions (`#33`).
 - Added native Linux ARM64 (`ubuntu-24.04-arm`, `aarch64-unknown-linux-gnu`) CI
   coverage executing locked workspace Clippy, debug and release workspace tests
   (including `SYS_getrandom`, `SecurePageBox`, single-threaded `fork()`, and
