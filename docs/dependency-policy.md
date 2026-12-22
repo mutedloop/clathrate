@@ -186,11 +186,11 @@ fails closed if:
 
 ```sh
 # Static policy/exception audit, Cargo metadata SPDX check (offline when local Cargo cache is populated),
-# leancrypto C provenance, and 25 synthetic pass/failure fixtures:
+# leancrypto C provenance, and 27 synthetic pass/failure fixtures:
 python3 -BOO tools/dependency_policy_audit.py
 python3 -BOO tools/dependency_policy_audit.py --self-test
 
-# Full live RustSec + cargo-deny 0.22.3 scan (SHA-256-verifying archive & cached binary under target/) + 28 fixtures:
+# Full live RustSec + cargo-deny 0.22.3 scan (SHA-256-verifying archive & cached binary under target/) + 30 fixtures:
 python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny --self-test
 python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny --json-out target/dependency-audit/summary.json
 ```
