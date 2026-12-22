@@ -44,8 +44,8 @@ reconciliation after the frozen S8 baseline, see the
 | --- | --- | --- |
 | Linux `x86_64` (`x86_64-unknown-linux-gnu`) | Required Ubuntu CI (locked workspace debug & release test suites, `--no-default-features`, Unix `gcc`/`g++` C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.so` ABI consumers, nightly Rust `-Zsanitizer=address`, C ABI + `Sha3_512`/`EntropyAccumulator`/`Xdrbg*` Valgrind Timecop, `x86_64` `keccak_f1600` disassembly audit, C `leancrypto` differential + `libFuzzer` + ASan campaigns, MSRV `1.87.0`, and QEMU `-device vmgenid` `/dev/vmgenid` snapshot-restore harness) | Dedicated `mlock`/`MADV_DONTDUMP`/`MADV_WIPEONFORK` assertions (`#25`), live `RDSEED` hardware compatibility (`#24`), and stock-kernel VM restore without `/dev/vmgenid` (`#15`) |
 | Linux `ARM64` (`aarch64-unknown-linux-gnu`) | Required GitHub-hosted Ubuntu ARM64 CI (`ubuntu-24.04-arm`, observed `4 KiB`-page heterogeneous Azure ARM64 pool with SKUs both without and with ARMv8.5 `FEAT_RNG` `rng`): asserts native `aarch64` host/target, runs workspace Clippy, locked workspace debug & release test suites (`SYS_getrandom`, `SecurePageBox`, single-threaded `fork()` divergence, `CpuHwRngSource` `RNDRRS` / fail-closed underflow zeroization, `gcc`/`g++` C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.so` ABI consumers), `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; `aarch64` `keccak_f1600` release disassembly also audited in CI | Valgrind Timecop, nightly Rust `-Zsanitizer=address`, `libFuzzer` campaigns, and live QEMU `vmgenid` run on `x86_64` only; runner pool does not guarantee fixed CPU/page-size specs (`16 KiB`/`64 KiB`-page kernels unverified; dedicated `RDSEED`/`RNDRRS` silicon matrix in `#24`); dedicated Linux page-flag assertions (`#25`) and stock-kernel VM restore (`#15`) |
-| macOS `x86_64` (`x86_64-apple-darwin`) | Required GitHub-hosted Intel macOS CI (`macos-26-intel`: workspace Clippy and locked workspace test suite including Darwin `getentropy`, `mach_vm_allocate` / `VM_INHERIT_ZERO` single-threaded `fork()` divergence, `mlock`, and Clang C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.dylib` ABI consumers) | Multi-host hardware qualification and silicon side-channel measurements |
-| macOS `ARM64` (`aarch64-apple-darwin`) | Local native execution on Apple M3 Pro (`Mac15,6`: historical S1–S8 assurance campaign, locked workspace test suite, and deterministic C `leancrypto` differential suite); **not** currently executed in required GitHub-hosted CI | Hosted Apple Silicon CI automation (`#23`), live `FEAT_RNG` (`RNDRRS`) silicon (`#24`), other Apple/ARM64 hosts, and silicon side-channel measurements |
+| macOS `x86_64` (`x86_64-apple-darwin`) | Required GitHub-hosted Intel macOS CI (`macos-26-intel` in [`ci.yml`](../.github/workflows/ci.yml): workspace Clippy and locked workspace test suite including Darwin `getentropy`, `mach_vm_allocate` / `VM_INHERIT_ZERO` single-threaded `fork()` divergence, `mlock`, and Clang C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.dylib` ABI consumers) | Multi-host hardware qualification and silicon side-channel measurements |
+| macOS `ARM64` (`aarch64-apple-darwin`) | Non-blocking scheduled and manually dispatchable GitHub-hosted Apple Silicon workflow ([`macos-arm64.yml`](../.github/workflows/macos-arm64.yml) on `refs/heads/main`, asserting native `Darwin arm64` / `aarch64-apple-darwin` with `proc_translated=0`, workspace Clippy, debug & release workspace tests, `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; prior hosted `macos-15` execution on `main` in [run `50756186250`](https://github.com/mutedloop/clathrate/actions/runs/50756186250)), plus local native Apple M3 Pro (`Mac15,6`) historical S1–S8 assurance campaign; intentionally kept outside required PR merge checks | Live `FEAT_RNG` (`RNDRRS`) silicon (`#24`), other Apple/ARM64 hosts, and silicon side-channel measurements |
 | Windows `x86_64` (`x86_64-pc-windows-msvc`) | Required Windows MSVC CI (workspace Clippy and locked workspace test suite including `ProcessPrng`, `VirtualLock`, `QPC`, and `cl.exe` C11/C++17/C++20 `staticlib` & `clathrate.dll` ABI consumers) | Multi-host hardware qualification and Windows ASan |
 
 ### Cross-compiled static and disassembly checks (no target runtime execution)
@@ -67,6 +67,54 @@ recovery or multi-architecture hardware qualification; see the
 [implementation report](IMPLEMENTATION_ASSURANCE_S5_REPORT.md),
 [post-S8 assurance status report](assurance/POST_S8_ASSURANCE_STATUS.md), and
 [security limits](security.md).
+
+### Non-blocking macOS ARM64 CI workflow
+
+`Test & Lint (macos-26-intel)` in [`ci.yml`](../.github/workflows/ci.yml) remains
+the required macOS merge gate on `main` so GitHub-hosted Apple Silicon capacity
+shortages do not block pull requests. Native Apple Silicon (`aarch64-apple-darwin`)
+coverage runs separately on reviewed `main`-branch code via
+[`macos-arm64.yml`](../.github/workflows/macos-arm64.yml) (scheduled daily at
+`09:23 UTC` and manually dispatchable via `workflow_dispatch`).
+
+1. **Find recent runs**:
+   - In GitHub: **Actions → macOS ARM64 (Non-Blocking)**
+     (`https://github.com/mutedloop/clathrate/actions/workflows/macos-arm64.yml`).
+   - With GitHub CLI:
+     ```sh
+     gh run list --repo mutedloop/clathrate --workflow macos-arm64.yml --limit 10
+     gh run view <run-id> --repo mutedloop/clathrate
+     ```
+2. **Distinguish runner allocation failures from Clippy or test failures**:
+   Every run executes a lightweight `ubuntu-latest` companion job,
+   `Classify Run Outcome (Runner Allocation vs Test Result)`, even when the
+   Apple Silicon job never acquires a VM:
+   - **`RUNNER_ALLOCATION_FAILURE` (hosted pool capacity shortage — no tests failed)**:
+     `Test & Lint (..., Apple Silicon)` concludes `cancelled` with `runner_id=0`,
+     `runner_name=""`, and `0` executed steps, while `Classify Run Outcome`
+     succeeds (`conclusion: success`) and emits a `Runner Allocation Failure (No Tests Executed)`
+     warning annotation and step summary.
+   - **`TEST_OR_BUILD_FAILURE` (actual build, Clippy, or test defect)**:
+     `Test & Lint (..., Apple Silicon)` acquires a runner (`runner_allocated=true`,
+     OS and `aarch64-apple-darwin` recorded) and fails (`conclusion: failure`),
+     and `Classify Run Outcome` also fails (`conclusion: failure`) while naming
+     the failing stage (`os_probe`, `toolchain_probe`, `clippy`, `test_debug`, or
+     `test_release`). Inspect failing logs with:
+     ```sh
+     gh run view <run-id> --repo mutedloop/clathrate --log-failed
+     ```
+3. **Rerun failed or unallocated runs on `main`**:
+   ```sh
+   # Rerun a queue-cancelled run (omit --failed when conclusion is cancelled):
+   gh run rerun <run-id> --repo mutedloop/clathrate
+
+   # Rerun only failed jobs after a transient failure:
+   gh run rerun <run-id> --repo mutedloop/clathrate --failed
+
+   # Or dispatch a fresh run on reviewed main (default macos-latest, or fallback macos-15):
+   gh workflow run macos-arm64.yml --repo mutedloop/clathrate --ref main
+   gh workflow run macos-arm64.yml --repo mutedloop/clathrate --ref main -f runner=macos-15
+   ```
 
 ## Side-channel checks and scope limits
 
