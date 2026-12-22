@@ -1106,6 +1106,7 @@ def run_cargo_deny_workspace(
     workspace_label: str,
     exceptions: list[PolicyException],
     offline: bool = False,
+    checks: tuple[str, ...] = ("advisories", "bans", "licenses", "sources"),
 ) -> dict[str, object]:
     cmd = [
         str(cargo_deny_bin),
@@ -1120,7 +1121,7 @@ def run_cargo_deny_workspace(
     ]
     if offline:
         cmd.append("--offline")
-    cmd.extend(["check", "-A", "license-not-encountered", "advisories", "bans", "licenses", "sources"])
+    cmd.extend(["check", "-A", "license-not-encountered", *checks])
 
     res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
     combined = "\n".join(part for part in (res.stdout, res.stderr) if part)
@@ -1628,7 +1629,7 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
                 check=True,
                 capture_output=True,
             )
-            # 17. End-to-end `cargo-deny` rejects GPL-3.0-only crate
+            # 18. End-to-end `cargo-deny --offline` rejects GPL-3.0-only crate without pre-cloned advisory DB
             _expect_policy_error(
                 lambda: run_cargo_deny_workspace(
                     cargo_deny_bin,
@@ -1638,13 +1639,14 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
                     workspace_label="root",
                     exceptions=[],
                     offline=True,
+                    checks=("bans", "licenses", "sources"),
                 ),
                 "CARGO_DENY_",
                 "cargo_deny_e2e_reject_gpl",
             )
             checks_run += 1
 
-            # 18. End-to-end `cargo-deny` accepts `syn-fixture@0.1.0` when paired with matching exception
+            # 19. End-to-end `cargo-deny --offline` accepts `syn-fixture@0.1.0` when paired with matching exception
             syn_deny = tmp_dir / "syn_exc_deny.toml"
             syn_deny.write_text(
                 base_deny_txt.replace(
@@ -1671,6 +1673,7 @@ def run_self_tests(repo_root: Path, cargo_deny_bin: Path | None = None) -> int:
                 workspace_label="root",
                 exceptions=[syn_exc_obj],
                 offline=True,
+                checks=("bans", "licenses", "sources"),
             )
             checks_run += 1
 
