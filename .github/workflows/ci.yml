@@ -41,6 +41,7 @@ jobs:
         run: |
           bash tools/check_examples.sh
           python3 -BOO tools/s8_audit_verifier.py --self-test
+          python3 -BOO tools/dependency_policy_audit.py --self-test
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)

@@ -29,6 +29,7 @@ The [assurance index](assurance/README.md) separates the historical test
 campaign from current usage guidance. It includes the claims register,
 standards mapping, open release blockers and reproduction instructions.
 
-For changes, see [Contributing](../CONTRIBUTING.md) and the
+For changes, see [Contributing](../CONTRIBUTING.md), the
+[dependency and license policy](dependency-policy.md), and the
 [changelog](../CHANGELOG.md). Report suspected vulnerabilities
 [privately](../SECURITY.md).

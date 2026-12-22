@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added automated Cargo advisory, SPDX license, registry-source, and pinned C
+  `leancrypto` provenance checks across both `Cargo.lock` (`66` crates) and
+  `fuzz/Cargo.lock` (`13` crates) via [`deny.toml`](deny.toml),
+  [`tools/dependency_exceptions.toml`](tools/dependency_exceptions.toml),
+  [`tools/dependency_policy_audit.py`](tools/dependency_policy_audit.py) (`17`
+  offline / `19` live `cargo-deny 0.22.3` synthetic pass/failure fixtures),
+  [`.github/workflows/dependency-audit.yml`](.github/workflows/dependency-audit.yml),
+  and [`docs/dependency-policy.md`](docs/dependency-policy.md) (`#26`).
 - Added a separate non-blocking scheduled and manually dispatchable macOS ARM64
   GitHub Actions workflow ([`.github/workflows/macos-arm64.yml`](.github/workflows/macos-arm64.yml))
   for reviewed `main`-branch code alongside required `macos-26-intel` CI,

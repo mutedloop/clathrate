@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+# Clathrate Cargo dependency advisory, license, ban, and source policy.
+#
+# Checked across BOTH the root workspace (`Cargo.toml` / `Cargo.lock`) and the
+# isolated differential fuzzing workspace (`fuzz/Cargo.toml` / `fuzz/Cargo.lock`)
+# via `tools/dependency_policy_audit.py` and pinned `cargo-deny 0.22.3`.
+#
+# Do NOT add entries to `[advisories].ignore` or `[licenses].exceptions` without
+# adding a matching 1-to-1 time-bounded exception record (with `owner`, `expires`,
+# `tracking_issue`, and `rationale`) in `tools/dependency_exceptions.toml`; see
+# `docs/dependency-policy.md`.
+
+[graph]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Minimal permissive SPDX allowlist satisfying all 66 root crates and 13 fuzz crates.
+# Disjunctive `OR` expressions (e.g. `MIT OR Apache-2.0 OR LGPL-2.1-or-later`,
+# `BSD-2-Clause OR Apache-2.0 OR MIT`, `Unlicense OR MIT`) are accepted strictly
+# under their `Apache-2.0` / `MIT` disjuncts without permitting copyleft terms.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "NCSA",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -3,7 +3,7 @@
 [Documentation](../README.md) / [Assurance](README.md) / Post-S8 status
 
 - **Report date**: `2026-12-22`
-- **Baseline `main` revision**: `85a78ac` + `#23` (through merged PRs `#3`, `#8`–`#16`, `#30`–`#32`, and `#34`, closing `#4`–`#7`, `#17`, `#18`, and `#33`, plus `#23` non-blocking hosted macOS ARM64 workflow)
+- **Baseline `main` revision**: `d23ee8c` + `#26` (through merged PRs `#3`, `#8`–`#16`, `#30`–`#32`, `#34`, and `#35`, closing `#4`–`#7`, `#17`, `#18`, and `#33`, plus `#23` non-blocking macOS ARM64 workflow and `#26` automated dependency advisory & license checks)
 - **Historical S8 composite snapshot**: `747352ee3390bc15a7aa1d4f4643a46cdf0e36cba2351548932f7028c36c659b` ([`S8.sha256`](S8.sha256))
 - **Pinned root `Cargo.lock` SHA-256**: `4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238` (unchanged since S1)
 - **Overall status**: **Experimental — not production-certified; all five S8 release gates (`RB-01`–`RB-05`) remain open.** Post-S8 engineering added automated multi-OS CI, MSVC ABI consumers, isolated C `leancrypto` differential fuzzing, `keccak_f1600` disassembly inspection, conditioning Timecop checks, and a Linux QEMU `/dev/vmgenid` harness while preserving the frozen S8 production implementation.
@@ -51,16 +51,17 @@ unverified, and which open issues track the remaining work:
 | **`#6` — Live Linux QEMU `-device vmgenid` snapshot-restore harness** | PR `#14` (`9d33412`), PR `#16` (`8a4240b`; [run `50818962890`](https://github.com/mutedloop/clathrate/actions/runs/50818962890)) | Added [`qemu_vmgenid_runner.py`](../../tools/qemu_vmgenid_runner.py) (`17` `-BOO` self-tests, transient guest RAM cleanup, strict hex/counter/control validation) and [`vmgenid_snapshot_probe.rs`](../../clathrate-sys/tests/vmgenid_snapshot_probe.rs); switched required macOS CI leg to `macos-26-intel` to eliminate hosted ARM64 runner queue timeouts; enforced all `10` CI checks in `main` branch protection | `RB-03` (`VAULT-02`), `RB-04` |
 | **`#17` — Post-S8 status report & platform matrix** | PR `#30` (`30971e1`; [run `50841650340`](https://github.com/mutedloop/clathrate/actions/runs/50841650340)) | Added [`POST_S8_ASSURANCE_STATUS.md`](POST_S8_ASSURANCE_STATUS.md) and split native vs cross-compiled target evidence in [`reference.md`](../reference.md) | `RB-01`–`RB-05` documentation clarity |
 | **`#18` & `#33` — Native Linux ARM64 CI & `FEAT_RNG` underflow tests** | PR `#31` (`ce56f88`; [run `50846432164`](https://github.com/mutedloop/clathrate/actions/runs/50846432164)), PR `#32` (`acc73ae`), PR `#34` (`85a78ac`; [run `50988693239`](https://github.com/mutedloop/clathrate/actions/runs/50988693239)) | Added required `Test & Lint (ubuntu-24.04-arm)` check across GitHub's heterogeneous `Linux 7.0.0-1020-azure aarch64` pool (`4 KiB` pages, exercising both non-`FEAT_RNG` SKUs and ARMv8.5 `rng` SKUs) running native `aarch64-unknown-linux-gnu` Clippy, debug/release workspace tests (`SYS_getrandom`, `SecurePageBox`, `fork()`, `gcc`/`g++` C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.so` ABI), `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; hardened [`entropy_source_model.rs`](../../clathrate-sys/tests/entropy_source_model.rs) for architectural `RNDRRS` (`PSTATE.Z = 1`) / `RDSEED` (`CF = 0`) transient reseed underflow (`11` required checks on `main`) | `RB-04` (`ENT-02`, `ENT-03`, `VAULT-01`, `ABI-01`) |
-| **`#23` — Non-blocking macOS ARM64 workflow** | `#23` ([`macos-arm64.yml`](../../.github/workflows/macos-arm64.yml); prior hosted `macos-15` [run `50756186250`](https://github.com/mutedloop/clathrate/actions/runs/50756186250)) | Added daily scheduled and manually dispatchable GitHub-hosted Apple Silicon workflow on reviewed `main` code, recording native `Darwin arm64` / `aarch64-apple-darwin` (`proc_translated=0`), running locked workspace Clippy, debug/release tests, `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests, and classifying `RUNNER_ALLOCATION_FAILURE` separately from `TEST_OR_BUILD_FAILURE` while keeping `macos-26-intel` required | `RB-04` (`ENT-02`, `VAULT-01`, `ABI-01`) |
+| **`#23` — Non-blocking macOS ARM64 workflow** | PR `#35` (`d23ee8c`; [run `51041262443`](https://github.com/mutedloop/clathrate/actions/runs/51041262443); `RUNNER_ALLOCATION_FAILURE` verified on [run `51041338498`](https://github.com/mutedloop/clathrate/actions/runs/51041338498); prior hosted `macos-15` [run `50756186250`](https://github.com/mutedloop/clathrate/actions/runs/50756186250)) | Added daily scheduled and manually dispatchable GitHub-hosted Apple Silicon workflow ([`macos-arm64.yml`](../../.github/workflows/macos-arm64.yml)) on reviewed `main` code, recording native `Darwin arm64` / `aarch64-apple-darwin` (`proc_translated=0`), running locked workspace Clippy, debug/release tests, `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests, and classifying `RUNNER_ALLOCATION_FAILURE` separately from `TEST_OR_BUILD_FAILURE` while keeping `macos-26-intel` required | `RB-04` (`ENT-02`, `VAULT-01`, `ABI-01`) |
+| **`#26` — Automated dependency advisory & license policy checks** | `#26` ([`dependency-audit.yml`](../../.github/workflows/dependency-audit.yml), [`deny.toml`](../../deny.toml), [`dependency_policy_audit.py`](../../tools/dependency_policy_audit.py), [`dependency-policy.md`](../dependency-policy.md)) | Added PR, `main`, daily scheduled (`06:17 UTC`), and `workflow_dispatch` checks auditing both `Cargo.lock` (`66` crates) and `fuzz/Cargo.lock` (`13` crates) via SHA-256-pinned `cargo-deny 0.22.3` + `dependency_policy_audit.py` (`17` offline / `19` live `-BOO` synthetic pass/failure fixtures), enforcing lockfile immutability, disjunctive SPDX evaluation, `<= 90`-day `@owner`/issue/rationale exception bijection, and `leancrypto` C (`BSD-3-Clause`, `91` SHA-256 pins) provenance | Supply-chain & licensing integrity (`SBOM`) |
 
 ---
 
 ## 3. Release Gate Reconciliation (`RB-01`–`RB-05`)
 
-All five S8 release gates remain **open** as of `85a78ac` + `#23`; the table below distinguishes newly
+All five S8 release gates remain **open** as of `d23ee8c` + `#26`; the table below distinguishes newly
 verified technical evidence from remaining qualification and review requirements.
 
-| Gate ID | S8 Baseline Status | Current Post-S8 Status (`85a78ac` + `#23`) | Post-S8 Evidence Added | Remaining Limitations & Next Steps |
+| Gate ID | S8 Baseline Status | Current Post-S8 Status (`d23ee8c` + `#26`) | Post-S8 Evidence Added | Remaining Limitations & Next Steps |
 | --- | --- | --- | --- | --- |
 | **`RB-01` (`ENT-01`)** | **Open release blocker** (`CpuJitterSource` `500 mbit/u64` physical min-entropy unverified) | **Open release blocker** (unchanged) | None — [`sources.rs`](../../clathrate-sys/src/sources.rs) remains frozen at S8. | `CpuJitterSource` has no stochastic physical noise model, dropped below `0.500 b` under macOS Background QoS (`H_r = 0.470`), exhibits `rotl(1) ^ delta` bit cancellation (`S4-F2`), and has `0` SP 800-90B captures on Linux/Windows/`x86_64`. **Next step**: `#19` (define a conservative `0`-credit policy for unqualified CPU jitter). |
 | **`RB-02` (`COND-02`)** | **Open release blocker — unconditional claim withdrawn** (`strict_hybrid` compromised-OS resistance) | **Open release blocker — unconditional claim remains withdrawn** | [`valgrind_timecop_conditioning.rs`](../../clathrate-ffi/tests/valgrind_timecop_conditioning.rs) (`#7`) verified constant-time Memcheck taint propagation through `EntropyAccumulator`, but did not alter credit accounting. | `EntropyAccumulator` pools `NonPhysical` and `Physical` millibits into a single sum (`S4-F5`/`V2`); `OsEntropySource` supplies `480,000 mbit` in Round `0` and pulls only `1` jitter batch (`4.0` nominal bits). **Next step**: `#20` (define explicit trust and separated quorum requirements for `strict_hybrid`). |
@@ -131,7 +132,7 @@ distinct facts were established that reviewers and integrators must keep separat
 
 ## 4. Claim-by-Claim Evidence Delta (`PRIM-01`–`ABI-01`)
 
-| Claim ID | Frozen S8 Register Disposition | Post-S8 Technical Delta on `main` (`85a78ac` + `#23`) | Open Issues / Remaining Gate |
+| Claim ID | Frozen S8 Register Disposition | Post-S8 Technical Delta on `main` (`d23ee8c` + `#26`) | Open Issues / Remaining Gate |
 | --- | --- | --- | --- |
 | **`PRIM-01`** | `Supported (scoped)` | Added C `leancrypto` chunked streaming differential tests on Linux `x86_64` & `ARM64` CI (plus `libFuzzer` + ASan campaigns on Linux `x86_64`, `#5`); workspace NIST/CAVS/OpenSSL conformance tests now execute natively across Linux `x86_64` & `ARM64`, macOS `x86_64`, and Windows `x86_64` CI. | Scoped to byte-oriented API; not CAVP/FIPS 140-3 validated. |
 | **`PRIM-02`** | `Qualified (non-FIPS; pending external C differential)` | **Local C differential gap closed** via direct `lc_shake512` deterministic differential tests on Linux `x86_64` & `ARM64` CI and `libFuzzer` + ASan campaigns on Linux `x86_64` (`#5`). Remains non-FIPS. | `RB-05` external review (`#29`). |
@@ -162,11 +163,11 @@ distinct facts were established that reviewers and integrators must keep separat
   `RB-01`), `#20` (explicit trust and quorum requirements for `strict_hybrid`, `RB-02`), `#29`
   (`0.1` experimental release readiness checklist).
 - **Platform runtime qualification (`RB-04`)**: `#21` (WASI Preview 2 runtime tests), `#22`
-  (browser WASM `wasm-js` runtime tests), `#24` (native `RDSEED` and `RNDRRS` compatibility tests),
-  `#25` (Linux memory protection and `fork()` lifecycle assertions).
-- **Supply chain, release engineering & performance**: `#26` (automated dependency advisory and
-  license policy checks), `#27` (reproducible release builds and artifact verification), `#28`
-  (automated performance regression tracking against S7).
+  (browser WASM `wasm-js` runtime tests), `#23` (awaiting off-peak hosted Apple Silicon run link on
+  `macos-arm64.yml`), `#24` (native `RDSEED` and `RNDRRS` compatibility tests), `#25` (Linux memory
+  protection and `fork()` lifecycle assertions).
+- **Supply chain, release engineering & performance**: `#27` (reproducible release builds and
+  artifact verification), `#28` (automated performance regression tracking against S7).
 - **Post-`0.1` VM snapshot recovery (`RB-03` / `VAULT-02`)**: `#15` (stock-Linux VM
   snapshot-restore detection beyond `/dev/vmgenid`).
 
@@ -175,6 +176,7 @@ distinct facts were established that reviewers and integrators must keep separat
 ```sh
 python3 -BOO tools/s8_audit_verifier.py
 python3 -BOO tools/s8_audit_verifier.py --self-test
+python3 -BOO tools/dependency_policy_audit.py --self-test
 python3 -BOO tools/keccak_asm_audit.py --self-test
 python3 -BOO tools/qemu_vmgenid_runner.py --self-test
 bash tools/check_examples.sh
