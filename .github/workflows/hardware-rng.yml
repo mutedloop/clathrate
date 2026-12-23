@@ -163,7 +163,11 @@ jobs:
           "$PY_BIN" --version
           "$PY_BIN" -BOO tools/hw_rng_compat_runner.py --self-test
 
-      - name: Run deterministic contract tests and live hardware compatibility probe
+      - name: Run deterministic contract and verifier self-tests (no live hardware sweep)
+        shell: bash
+        run: cargo test --locked -p clathrate-sys --test hardware_rng_compatibility
+
+      - name: Run opt-in live hardware compatibility probe and write sanitized report
         shell: bash
         env:
           TARGET_ID: ${{ matrix.target_id }}
@@ -171,7 +175,6 @@ jobs:
           ATTEMPTS: ${{ inputs.attempts || '32' }}
         run: |
           PY_BIN="$(command -v python3 || command -v python)"
-          cargo test --locked -p clathrate-sys --test hardware_rng_compatibility
           "$PY_BIN" -BOO tools/hw_rng_compat_runner.py \
             --run \
             --target-id "$TARGET_ID" \

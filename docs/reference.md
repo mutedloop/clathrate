@@ -153,11 +153,13 @@ coverage runs separately on reviewed `main`-branch code via
     quarantine).
 - **Run locally or dispatch on `main`**:
   ```sh
-  # Offline verifier regressions + deterministic & live host contract tests:
+  # Offline verifier regressions + deterministic mock contract tests (no live HW sweeps):
   python3 -BOO tools/hw_rng_compat_runner.py --self-test
   cargo test --locked -p clathrate-sys --test hardware_rng_compatibility
 
-  # Generate sanitized local JSON + Markdown compatibility report under target/:
+  # Opt-in live host hardware probe via Cargo or generate sanitized JSON + Markdown under target/:
+  CLATHRATE_HW_RNG_RUN_LIVE=1 CLATHRATE_HW_RNG_EMIT_STDOUT=1 \
+    cargo test --locked -p clathrate-sys --test hardware_rng_compatibility -- --exact live_host_hw_rng_compatibility_probe --nocapture
   python3 -BOO tools/hw_rng_compat_runner.py \
     --run \
     --target-id local-host \

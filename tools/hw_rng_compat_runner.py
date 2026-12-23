@@ -14,7 +14,9 @@ Scope boundary:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import platform
@@ -35,6 +37,43 @@ VALID_CLASSIFICATIONS = frozenset(
 VALID_PROBE_CLASSIFICATIONS = frozenset({"PASS", "UNSUPPORTED", "INCONCLUSIVE", "SKIPPED", "FAIL"})
 VALID_REQUESTED_INSTRUCTIONS = frozenset({"auto", "RDSEED", "RNDRRS"})
 VALID_ARCH_INSTRUCTIONS = frozenset({"RDSEED", "RNDRRS", "NONE"})
+VALID_16B_OUTCOMES = frozenset(
+    {
+        "ok_16",
+        "underflow_zeroized",
+        "error_not_zeroized",
+        "unexpected_ok",
+        "invalid_len",
+        "skipped",
+        "missing_report",
+    }
+)
+VALID_15B_OUTCOMES = frozenset(
+    {
+        "ok_8_trailing_preserved",
+        "underflow_zeroized",
+        "error_not_zeroized",
+        "trailing_bytes_clobbered",
+        "unexpected_ok",
+        "invalid_len",
+        "skipped",
+        "missing_report",
+    }
+)
+VALID_MON_OUTCOMES = frozenset(
+    {
+        "healthy",
+        "transient_underflow_unquarantined",
+        "unavailable_unquarantined",
+        "unexpected_healthy",
+        "unexpected_error_or_quarantine",
+        "health_quarantined_or_unexpected_error",
+        "invalid_state_after_ok",
+        "monitor_construct_failed",
+        "skipped",
+        "missing_report",
+    }
+)
 EXPECTED_PROBE_KEYS = frozenset(
     {
         "schema_version",
@@ -320,7 +359,7 @@ def audit_no_raw_random_material(
 ) -> None:
     if LOCAL_USER_PATH_RE.search(text):
         raise CompatibilityRunnerError(
-            f"[SECRET_OR_PATH_POLICY] local user filesystem path detected in {context}"
+            f"[SECRET_OR_PATH_POLICY] local user filesystem path (<redacted>) detected in {context}"
         )
     scrubbed = text
     if allowed_git_commit and GIT_SHA_RE.fullmatch(allowed_git_commit):
@@ -328,7 +367,7 @@ def audit_no_raw_random_material(
     m = RAW_HEX_TOKEN_RE.search(scrubbed)
     if m is not None:
         raise CompatibilityRunnerError(
-            f"[SECRET_OR_RAW_HEX_LEAK] prohibited hex/raw-value token ({m.group(0)[:10]}...) detected in {context}"
+            f"[SECRET_OR_RAW_HEX_LEAK] prohibited hex/raw-value token (<redacted len={len(m.group(0))}>) detected in {context}"
         )
 
 
@@ -407,6 +446,10 @@ def _require_nonempty_str(obj: dict[str, Any], key: str) -> str:
 
 def validate_probe_payload(payload: dict[str, Any]) -> None:
     _audit_json_keys_recursive(payload, context="probe")
+    audit_no_raw_random_material(
+        json.dumps(payload, sort_keys=True),
+        context="probe payload",
+    )
     if set(payload.keys()) != EXPECTED_PROBE_KEYS:
         unknown = sorted(set(payload.keys()) - EXPECTED_PROBE_KEYS)
         missing = sorted(EXPECTED_PROBE_KEYS - set(payload.keys()))
@@ -438,7 +481,7 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
     arch = _require_nonempty_str(payload, "arch")
     req_instr = _require_nonempty_str(payload, "requested_instruction")
     arch_instr = _require_nonempty_str(payload, "arch_instruction")
-    _require_nonempty_str(payload, "feature_flag_name")
+    flag_name = _require_nonempty_str(payload, "feature_flag_name")
     feature_adv = _require_bool(payload, "feature_advertised")
     profile = _require_nonempty_str(payload, "build_profile")
     probe_ok = _require_bool(payload, "probe_is_available")
@@ -455,7 +498,7 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
 
     violations = payload.get("contract_violations")
     if not isinstance(violations, list) or not all(isinstance(v, str) and v for v in violations):
-        raise CompatibilityRunnerError(f"invalid contract_violations list: {violations!r}")
+        raise CompatibilityRunnerError("invalid contract_violations list")
 
     if req_instr not in VALID_REQUESTED_INSTRUCTIONS:
         raise CompatibilityRunnerError(f"invalid requested_instruction: {req_instr!r}")
@@ -467,11 +510,28 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
         raise CompatibilityRunnerError(f"bounded_attempts out of range 1..=256: {attempts}")
     if classification not in VALID_PROBE_CLASSIFICATIONS:
         raise CompatibilityRunnerError(f"invalid probe classification: {classification!r}")
+    if out_16b not in VALID_16B_OUTCOMES:
+        raise CompatibilityRunnerError(f"invalid read_16b_outcome: {out_16b!r}")
+    if out_15b not in VALID_15B_OUTCOMES:
+        raise CompatibilityRunnerError(f"invalid read_15b_unaligned_outcome: {out_15b!r}")
+    if out_mon not in VALID_MON_OUTCOMES:
+        raise CompatibilityRunnerError(f"invalid monitored_startup_outcome: {out_mon!r}")
 
-    if arch in {"x86_64", "x86"} and arch_instr != "RDSEED":
-        raise CompatibilityRunnerError(f"arch {arch} must map to RDSEED, got {arch_instr}")
-    if arch == "aarch64" and arch_instr != "RNDRRS":
-        raise CompatibilityRunnerError(f"arch aarch64 must map to RNDRRS, got {arch_instr}")
+    if arch in {"x86_64", "x86"}:
+        if arch_instr != "RDSEED" or flag_name != "x86.rdseed":
+            raise CompatibilityRunnerError(
+                f"arch {arch} must map to RDSEED / x86.rdseed, got {arch_instr} / {flag_name}"
+            )
+    elif arch == "aarch64":
+        if arch_instr != "RNDRRS" or flag_name != "aarch64.rand":
+            raise CompatibilityRunnerError(
+                f"arch aarch64 must map to RNDRRS / aarch64.rand, got {arch_instr} / {flag_name}"
+            )
+    else:
+        if arch_instr != "NONE" or flag_name != "none" or feature_adv:
+            raise CompatibilityRunnerError(
+                f"non-HW arch {arch} must map to NONE / none / feature_advertised=False"
+            )
 
     if contracts_ok != (len(violations) == 0):
         raise CompatibilityRunnerError(
@@ -482,6 +542,11 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
             f"compatibility_evidence={compat_ev} disagrees with classification={classification}"
         )
 
+    arch_matches = (
+        (req_instr == "auto" and arch_instr != "NONE")
+        or (req_instr == "RDSEED" and arch_instr == "RDSEED")
+        or (req_instr == "RNDRRS" and arch_instr == "RNDRRS")
+    )
     any_positive_read = (
         probe_ok
         or ok_8b > 0
@@ -491,9 +556,19 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
     )
 
     if classification == "PASS":
-        if not feature_adv or not contracts_ok or not quorum_ok or not any_positive_read:
+        if (
+            not arch_matches
+            or not feature_adv
+            or not contracts_ok
+            or not quorum_ok
+            or not any_positive_read
+            or out_16b not in {"ok_16", "underflow_zeroized"}
+            or out_15b not in {"ok_8_trailing_preserved", "underflow_zeroized"}
+            or out_mon not in {"healthy", "transient_underflow_unquarantined"}
+        ):
             raise CompatibilityRunnerError(
-                f"PASS requires feature_advertised=True, contracts_ok=True, quorum_ok=True, and >=1 positive read: {payload!r}"
+                "PASS requires matching requested/arch instruction, feature_advertised=True, "
+                "contracts_ok=True, quorum_ok=True, clean 16B/15B/monitor outcomes, and >=1 positive read"
             )
         if ok_8b + err_8b != attempts:
             raise CompatibilityRunnerError(
@@ -501,7 +576,8 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
             )
     elif classification == "UNSUPPORTED":
         if (
-            feature_adv
+            not arch_matches
+            or feature_adv
             or probe_ok
             or ok_8b != 0
             or ok_8b + err_8b != attempts
@@ -511,10 +587,11 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
             or not contracts_ok
             or not quorum_ok
         ):
-            raise CompatibilityRunnerError(f"inconsistent UNSUPPORTED probe payload: {payload!r}")
+            raise CompatibilityRunnerError("inconsistent UNSUPPORTED probe payload")
     elif classification == "INCONCLUSIVE":
         if (
-            not feature_adv
+            not arch_matches
+            or not feature_adv
             or any_positive_read
             or ok_8b + err_8b != attempts
             or out_16b != "underflow_zeroized"
@@ -523,15 +600,20 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
             or not contracts_ok
             or not quorum_ok
         ):
-            raise CompatibilityRunnerError(f"inconsistent INCONCLUSIVE probe payload: {payload!r}")
+            raise CompatibilityRunnerError("inconsistent INCONCLUSIVE probe payload")
     elif classification == "SKIPPED":
-        arch_matches = (
-            (req_instr == "auto" and arch_instr != "NONE")
-            or (req_instr == "RDSEED" and arch_instr == "RDSEED")
-            or (req_instr == "RNDRRS" and arch_instr == "RNDRRS")
-        )
-        if arch_matches or ok_8b != 0 or err_8b != 0 or out_16b != "skipped" or not contracts_ok:
-            raise CompatibilityRunnerError(f"inconsistent SKIPPED probe payload: {payload!r}")
+        if (
+            arch_matches
+            or probe_ok
+            or ok_8b != 0
+            or err_8b != 0
+            or out_16b != "skipped"
+            or out_15b != "skipped"
+            or out_mon != "skipped"
+            or not contracts_ok
+            or not quorum_ok
+        ):
+            raise CompatibilityRunnerError("inconsistent SKIPPED probe payload")
     elif classification == "FAIL":
         if contracts_ok:
             raise CompatibilityRunnerError("FAIL classification requires contract_checks_passed=False")
@@ -758,6 +840,7 @@ def run_host_probe(
         cmd.extend(["--", "--exact", "live_host_hw_rng_compatibility_probe", "--nocapture"])
 
         env = os.environ.copy()
+        env["CLATHRATE_HW_RNG_RUN_LIVE"] = "1"
         env["CLATHRATE_HW_RNG_EXPECTED_INSTRUCTION"] = expected_instruction
         env["CLATHRATE_HW_RNG_ATTEMPTS"] = str(attempts)
         env["CLATHRATE_HW_RNG_EMIT_STDOUT"] = "1"
@@ -843,6 +926,10 @@ def summarize_matrix_reports(
                 raise CompatibilityRunnerError(f"non-object report file: {path.name}")
             validate_host_report(data)
             tid = data["target_id"]
+            if expected_targets and tid not in expected_targets:
+                raise CompatibilityRunnerError(
+                    f"unexpected target_id {tid!r} not in expected_targets {expected_targets!r}"
+                )
             if tid in loaded:
                 raise CompatibilityRunnerError(f"duplicate target_id {tid!r} in {reports_dir}")
             loaded[tid] = data
@@ -858,6 +945,10 @@ def summarize_matrix_reports(
                     jobs_by_target[tid] = job
 
     ordered_targets = list(dict.fromkeys(list(expected_targets) + sorted(loaded.keys())))
+    if not ordered_targets:
+        raise CompatibilityRunnerError(
+            "cannot summarize empty hardware compatibility matrix (no expected_targets and no host reports found)"
+        )
     resolved_commit = git_commit or next(
         (r["git_commit"] for r in loaded.values()),
         "0" * 40,
@@ -1226,26 +1317,29 @@ def run_self_tests() -> int:
     )
     checks += 1
 
-    # 3. Reject PASS without positive reads or without advertised CPU feature
-    spurious_pass_no_reads = dict(
-        p_inconc,
-        classification="PASS",
-        compatibility_evidence=True,
-    )
-    _expect_runner_error(
-        lambda: validate_probe_payload(spurious_pass_no_reads),
-        "PASS requires",
-        "reject_pass_without_reads",
-    )
-    spurious_pass_unadv = dict(p_rdseed, feature_advertised=False)
-    _expect_runner_error(
-        lambda: validate_probe_payload(spurious_pass_unadv),
-        "PASS requires",
-        "reject_pass_without_feature",
-    )
+    # 3. Reject PASS without positive reads, without advertised CPU feature, or with contradictory outcomes
+    for bad_pass_label, bad_pass_payload in (
+        (
+            "reject_pass_without_reads",
+            dict(p_inconc, classification="PASS", compatibility_evidence=True),
+        ),
+        ("reject_pass_without_feature", dict(p_rdseed, feature_advertised=False)),
+        ("reject_pass_mismatched_requested_instr", _synthetic_probe(req="RNDRRS")),
+        ("reject_pass_clobbered_tail", _synthetic_probe(out_15b="trailing_bytes_clobbered")),
+        (
+            "reject_pass_quarantined_monitor",
+            _synthetic_probe(out_mon="health_quarantined_or_unexpected_error"),
+        ),
+        ("reject_pass_error_16b_outcome", _synthetic_probe(out_16b="error_not_zeroized")),
+    ):
+        _expect_runner_error(
+            lambda bp=bad_pass_payload: validate_probe_payload(bp),
+            "PASS requires",
+            bad_pass_label,
+        )
     checks += 1
 
-    # 4. Reject raw hex seed/random byte leaks and local user paths in stdout and JSON reports
+    # 4. Reject raw hex seed/random byte leaks and local user paths WITHOUT echoing secret substrings
     raw_hex_stdout = (
         "running 1 test\n"
         "leaked word 0xdeadbeefcafebabe\n"
@@ -1253,11 +1347,25 @@ def run_self_tests() -> int:
         + json.dumps(p_rdseed)
         + "\n"
     )
-    _expect_runner_error(
-        lambda: parse_probe_stdout(raw_hex_stdout),
-        "SECRET_OR_RAW_HEX_LEAK",
-        "reject_stdout_hex_leak",
-    )
+    try:
+        parse_probe_stdout(raw_hex_stdout)
+    except CompatibilityRunnerError as exc:
+        err_txt = str(exc)
+        if "SECRET_OR_RAW_HEX_LEAK" not in err_txt:
+            raise RuntimeError(f"expected SECRET_OR_RAW_HEX_LEAK, got {err_txt!r}") from exc
+        if "deadbeef" in err_txt.lower() or "cafebabe" in err_txt.lower():
+            raise RuntimeError(f"diagnostic leaked raw hex substring: {err_txt!r}") from exc
+    else:
+        raise RuntimeError("expected parse_probe_stdout to reject leaked hex line")
+
+    try:
+        audit_no_raw_random_material("0x12345678", context="synthetic")
+    except CompatibilityRunnerError as exc:
+        if "123456" in str(exc) or "0x1234" in str(exc):
+            raise RuntimeError(f"diagnostic echoed synthetic hex prefix: {exc!r}") from exc
+    else:
+        raise RuntimeError("expected audit_no_raw_random_material to reject 0x12345678")
+
     forbidden_field_payload = dict(p_rdseed, raw_bytes_count=8)
     _expect_runner_error(
         lambda: validate_probe_payload(forbidden_field_payload),
@@ -1271,11 +1379,14 @@ def run_self_tests() -> int:
         "C:\\\\Users\\\\alice\\\\secret\\\\report.json",
         "C:/Users/alice/secret/report.json",
     ):
-        _expect_runner_error(
-            lambda bp=bad_path: audit_no_raw_random_material(bp, context="test path"),
-            "SECRET_OR_PATH_POLICY",
-            f"reject_local_user_path_{bad_path[:8]}",
-        )
+        try:
+            audit_no_raw_random_material(bad_path, context="test path")
+        except CompatibilityRunnerError as exc:
+            err_txt = str(exc)
+            if "SECRET_OR_PATH_POLICY" not in err_txt or "alice" in err_txt or "bob" in err_txt:
+                raise RuntimeError(f"path diagnostic leaked username or missed code: {err_txt!r}") from exc
+        else:
+            raise RuntimeError(f"expected path rejection for {bad_path!r}")
     checks += 1
 
     # 5. Profile combination rules (PASS + INCONCLUSIVE -> PASS; any FAIL -> FAIL; conflicting -> error)
@@ -1419,7 +1530,7 @@ def run_self_tests() -> int:
         }
         crash_sum, _ = summarize_matrix_reports(
             tdir,
-            expected_targets=["linux-x86_64", "windows-x86_64"],
+            expected_targets=["linux-x86_64", "linux-arm64", "windows-x86_64"],
             jobs_payload=jobs_crashed,
             git_commit=syn_sha,
         )
@@ -1429,7 +1540,7 @@ def run_self_tests() -> int:
         # Abandoned unallocated runner job is also classified as RUNNER_ALLOCATION_FAILURE
         abandoned_sum, _ = summarize_matrix_reports(
             tdir,
-            expected_targets=["linux-x86_64", "macos-x86_64"],
+            expected_targets=["linux-x86_64", "linux-arm64", "macos-x86_64"],
             jobs_payload={
                 "jobs": [
                     {
@@ -1449,7 +1560,7 @@ def run_self_tests() -> int:
         # Prefix target IDs (`linux-arm64` vs `linux-arm64-16k`) do not cross-contaminate job matching
         prefix_sum, _ = summarize_matrix_reports(
             tdir,
-            expected_targets=["linux-x86_64", "linux-arm64-new", "linux-arm64-new-16k"],
+            expected_targets=["linux-x86_64", "linux-arm64", "linux-arm64-new", "linux-arm64-new-16k"],
             jobs_payload={
                 "jobs": [
                     {
@@ -1478,14 +1589,22 @@ def run_self_tests() -> int:
         # Duplicate target_id report files and truncated JSON files fail closed with CompatibilityRunnerError
         (tdir / "dup-x86.json").write_text(json.dumps(rep_x86), encoding="utf-8")
         _expect_runner_error(
-            lambda: summarize_matrix_reports(tdir, expected_targets=["linux-x86_64"], git_commit=syn_sha),
+            lambda: summarize_matrix_reports(
+                tdir,
+                expected_targets=["linux-x86_64", "linux-arm64"],
+                git_commit=syn_sha,
+            ),
             "duplicate target_id",
             "reject_duplicate_target_id",
         )
         (tdir / "dup-x86.json").unlink()
         (tdir / "truncated.json").write_text("{not-valid-json", encoding="utf-8")
         _expect_runner_error(
-            lambda: summarize_matrix_reports(tdir, expected_targets=["linux-x86_64"], git_commit=syn_sha),
+            lambda: summarize_matrix_reports(
+                tdir,
+                expected_targets=["linux-x86_64", "linux-arm64"],
+                git_commit=syn_sha,
+            ),
             "malformed report JSON",
             "reject_truncated_report_json",
         )
@@ -1513,6 +1632,54 @@ def run_self_tests() -> int:
             "duplicate build_profile",
             "reject_duplicate_build_profile",
         )
+
+        # Empty matrix and unexpected unrequested target_id both fail closed
+        empty_dir = tdir / "empty_matrix"
+        empty_dir.mkdir()
+        _expect_runner_error(
+            lambda: summarize_matrix_reports(empty_dir, expected_targets=[], git_commit=syn_sha),
+            "cannot summarize empty hardware compatibility matrix",
+            "reject_empty_matrix",
+        )
+        _expect_runner_error(
+            lambda: summarize_matrix_reports(tdir, expected_targets=["linux-x86_64"], git_commit=syn_sha),
+            "unexpected target_id 'linux-arm64'",
+            "reject_unrequested_target_report",
+        )
+
+        # FAIL host report in `--run` still writes report.json and summary.md before returning exit code 1
+        fail_host_rep = dict(
+            rep_x86,
+            profile_results=[p_fail],
+            classification="FAIL",
+            compatibility_evidence=False,
+        )
+        out_json = tdir / "fail_out" / "report.json"
+        out_md = tdir / "fail_out" / "summary.md"
+        orig_run_host = globals()["run_host_probe"]
+        globals()["run_host_probe"] = lambda *_a, **_kw: fail_host_rep
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = main(
+                    [
+                        "--run",
+                        "--target-id",
+                        "linux-x86_64",
+                        "--json-out",
+                        str(out_json),
+                        "--markdown-out",
+                        str(out_md),
+                    ]
+                )
+        finally:
+            globals()["run_host_probe"] = orig_run_host
+        if rc != 1 or not out_json.is_file() or not out_md.is_file():
+            raise RuntimeError(f"expected FAIL --run to write artifacts and exit 1 (rc={rc})")
+        saved_fail = json.loads(out_json.read_text(encoding="utf-8"))
+        if saved_fail["classification"] != "FAIL" or saved_fail["profile_results"][0]["contract_violations"] != [
+            "read_16b_error_buffer_not_zeroized"
+        ]:
+            raise RuntimeError(f"unexpected saved FAIL report: {saved_fail!r}")
     checks += 1
 
     # 7. Reject invalid SKIPPED (matching arch), invalid UNSUPPORTED (positive read), and unknown keys

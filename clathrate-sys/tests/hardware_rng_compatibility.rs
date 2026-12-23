@@ -19,6 +19,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -1085,6 +1086,7 @@ fn deterministic_classification_and_contract_matrix() {
 
 #[test]
 fn live_host_hw_rng_compatibility_probe() {
+    let run_live = parse_bool_env("CLATHRATE_HW_RNG_RUN_LIVE");
     let requested = parse_requested_instruction();
     let bounded_attempts = parse_bounded_attempts();
     let require_pass = parse_bool_env("CLATHRATE_HW_RNG_REQUIRE_PASS");
@@ -1095,6 +1097,32 @@ fn live_host_hw_rng_compatibility_probe() {
         .map(|raw| resolve_safe_report_path(&raw));
 
     let cap = detect_host_capability();
+    if !run_live {
+        assert!(
+            !require_pass && !emit_stdout && report_path.is_none(),
+            "set CLATHRATE_HW_RNG_RUN_LIVE=1 when requesting live probe assertions or report emission"
+        );
+        // Keep live hardware instruction sweeps strictly opt-in outside ordinary workspace `cargo test`.
+        let src = CpuHwRngSource::new();
+        assert_eq!(src.id(), "cpu-hw-rng");
+        assert_eq!(src.kind(), SourceKind::Physical);
+        assert_eq!(src.alphabet(), SampleAlphabet::NonBinary);
+        assert_eq!(src.sample_width(), SampleWidth::U64);
+        assert_eq!(
+            src.min_entropy_mbit_per_sample(),
+            CpuHwRngSource::DEFAULT_MIN_ENTROPY_MBIT
+        );
+        if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+            assert_eq!(cap.arch_instruction, "RDSEED");
+        } else if cfg!(target_arch = "aarch64") {
+            assert_eq!(cap.arch_instruction, "RNDRRS");
+        } else {
+            assert_eq!(cap.arch_instruction, "NONE");
+            assert!(!cap.feature_advertised);
+        }
+        return;
+    }
+
     let quorum_ok = verify_live_default_rbg_quorum();
     let report = evaluate_compatibility(
         cap,
@@ -1121,6 +1149,7 @@ fn live_host_hw_rng_compatibility_probe() {
     }
     if emit_stdout || report_path.is_some() {
         println!("{PROBE_MARKER}{json_line}");
+        let _ = io::stdout().flush();
     }
 
     assert_ne!(
@@ -1152,6 +1181,7 @@ fn env_validation_and_stdout_report_fail_closed() {
     let exe = env::current_exe().expect("current test binary");
 
     for (key, bad_val) in [
+        ("CLATHRATE_HW_RNG_RUN_LIVE", "invalid"),
         ("CLATHRATE_HW_RNG_EXPECTED_INSTRUCTION", "BOGUS"),
         ("CLATHRATE_HW_RNG_ATTEMPTS", "0"),
         ("CLATHRATE_HW_RNG_ATTEMPTS", "9999"),
@@ -1172,6 +1202,7 @@ fn env_validation_and_stdout_report_fail_closed() {
                 "live_host_hw_rng_compatibility_probe",
                 "--nocapture",
             ])
+            .env_remove("CLATHRATE_HW_RNG_RUN_LIVE")
             .env_remove("CLATHRATE_HW_RNG_EXPECTED_INSTRUCTION")
             .env_remove("CLATHRATE_HW_RNG_ATTEMPTS")
             .env_remove("CLATHRATE_HW_RNG_REQUIRE_PASS")
@@ -1186,8 +1217,24 @@ fn env_validation_and_stdout_report_fail_closed() {
         );
     }
 
-    // Verify `CLATHRATE_HW_RNG_EMIT_STDOUT=1` emits exactly one `CLATHRATE_HW_RNG_PROBE {...}`
-    // line and that cross-arch `SKIPPED` works deterministically via subprocess override.
+    // Requesting live assertions/stdout without `CLATHRATE_HW_RNG_RUN_LIVE=1` must fail closed.
+    let missing_opt_in = Command::new(&exe)
+        .args([
+            "--exact",
+            "live_host_hw_rng_compatibility_probe",
+            "--nocapture",
+        ])
+        .env_remove("CLATHRATE_HW_RNG_RUN_LIVE")
+        .env("CLATHRATE_HW_RNG_EMIT_STDOUT", "1")
+        .output()
+        .expect("spawn missing-opt-in subprocess");
+    assert!(
+        !missing_opt_in.status.success(),
+        "CLATHRATE_HW_RNG_EMIT_STDOUT=1 without CLATHRATE_HW_RNG_RUN_LIVE=1 must fail closed"
+    );
+
+    // Verify `CLATHRATE_HW_RNG_RUN_LIVE=1` + `CLATHRATE_HW_RNG_EMIT_STDOUT=1` emits exactly one
+    // `CLATHRATE_HW_RNG_PROBE {...}` line and that cross-arch `SKIPPED` works deterministically.
     let skip_instr = if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
         "RNDRRS"
     } else {
@@ -1199,6 +1246,7 @@ fn env_validation_and_stdout_report_fail_closed() {
             "live_host_hw_rng_compatibility_probe",
             "--nocapture",
         ])
+        .env("CLATHRATE_HW_RNG_RUN_LIVE", "1")
         .env("CLATHRATE_HW_RNG_EXPECTED_INSTRUCTION", skip_instr)
         .env("CLATHRATE_HW_RNG_ATTEMPTS", "8")
         .env("CLATHRATE_HW_RNG_EMIT_STDOUT", "1")
@@ -1227,6 +1275,7 @@ fn env_validation_and_stdout_report_fail_closed() {
             "live_host_hw_rng_compatibility_probe",
             "--nocapture",
         ])
+        .env("CLATHRATE_HW_RNG_RUN_LIVE", "1")
         .env("CLATHRATE_HW_RNG_EXPECTED_INSTRUCTION", skip_instr)
         .env("CLATHRATE_HW_RNG_REQUIRE_PASS", "1")
         .env_remove("CLATHRATE_HW_RNG_REPORT_PATH")
