@@ -1040,14 +1040,39 @@ def summarize_matrix_reports(
         raise CompatibilityRunnerError(
             "cannot summarize empty hardware compatibility matrix (no expected_targets and no host reports found)"
         )
-    resolved_commit = git_commit or next(
-        (r["git_commit"] for r in loaded.values()),
-        "0" * 40,
-    )
-    resolved_url = github_run_url or next(
-        (r["github_run_url"] for r in loaded.values() if r.get("github_run_url")),
-        None,
-    )
+
+    loaded_commits = {r["git_commit"] for r in loaded.values()}
+    if len(loaded_commits) > 1:
+        raise CompatibilityRunnerError(
+            "host reports in matrix directory disagree on `git_commit` (cross-commit evidence mixing rejected)"
+        )
+    if git_commit is not None:
+        if not GIT_SHA_RE.fullmatch(git_commit):
+            raise CompatibilityRunnerError(f"invalid matrix git_commit: {git_commit!r}")
+        if loaded_commits and loaded_commits != {git_commit}:
+            raise CompatibilityRunnerError(
+                "loaded host report `git_commit` disagrees with requested matrix `git_commit`"
+            )
+    resolved_commit = git_commit or next(iter(loaded_commits), "0" * 40)
+
+    loaded_urls = {r.get("github_run_url") for r in loaded.values()}
+    if len(loaded_urls) > 1:
+        raise CompatibilityRunnerError(
+            f"host reports in matrix directory disagree on `github_run_url`: {sorted(str(u) for u in loaded_urls)}"
+        )
+    if github_run_url is not None:
+        if (
+            not isinstance(github_run_url, str)
+            or not github_run_url.startswith(("https://", "http://"))
+            or "/actions/runs/" not in github_run_url
+        ):
+            raise CompatibilityRunnerError(f"invalid matrix github_run_url: {github_run_url!r}")
+        if loaded_urls and loaded_urls != {github_run_url}:
+            raise CompatibilityRunnerError(
+                f"loaded host report `github_run_url` ({next(iter(loaded_urls))!r}) "
+                f"disagrees with matrix `github_run_url` ({github_run_url!r})"
+            )
+    resolved_url = github_run_url if github_run_url is not None else next(iter(loaded_urls), None)
 
     entries: list[dict[str, Any]] = []
     for tid in ordered_targets:
@@ -1111,10 +1136,16 @@ def summarize_matrix_reports(
         validate_host_report(entries[-1], allow_synthesized_missing=True)
 
     rdseed_passed = any(
-        e["classification"] == "PASS" and e["cpu"]["arch_instruction"] == "RDSEED" for e in entries
+        e["classification"] == "PASS"
+        and e["cpu"]["arch"] == "x86_64"
+        and e["cpu"]["arch_instruction"] == "RDSEED"
+        for e in entries
     )
     rndrrs_passed = any(
-        e["classification"] == "PASS" and e["cpu"]["arch_instruction"] == "RNDRRS" for e in entries
+        e["classification"] == "PASS"
+        and e["cpu"]["arch"] == "aarch64"
+        and e["cpu"]["arch_instruction"] == "RNDRRS"
+        for e in entries
     )
 
     missing_hardware: list[dict[str, str]] = []
@@ -1773,6 +1804,7 @@ def _run_self_tests_inner(*, _depth: int = 0) -> int:
         if rc != 1 or not out_json.is_file() or not out_md.is_file() or not isolated_step_md.is_file():
             raise RuntimeError(f"expected FAIL --run to write artifacts/step-summary and exit 1 (rc={rc})")
         saved_fail = json.loads(out_json.read_text(encoding="utf-8"))
+        out_json.unlink()
         if saved_fail["classification"] != "FAIL" or saved_fail["profile_results"][0]["contract_violations"] != [
             "read_16b_error_buffer_not_zeroized"
         ]:
@@ -1845,6 +1877,48 @@ def _run_self_tests_inner(*, _depth: int = 0) -> int:
                 expected_err,
                 mis_label,
             )
+
+        # Reject cross-run `github_run_url` or cross-commit `git_commit` mixing in `summarize_matrix_reports`
+        _expect_runner_error(
+            lambda: summarize_matrix_reports(
+                tdir,
+                expected_targets=["linux-x86_64", "linux-arm64"],
+                git_commit=syn_sha,
+                github_run_url="https://github.com/mutedloop/clathrate/actions/runs/99999",
+            ),
+            "disagrees with matrix `github_run_url`",
+            "reject_cross_run_url_attribution",
+        )
+        _expect_runner_error(
+            lambda: summarize_matrix_reports(
+                tdir,
+                expected_targets=["linux-x86_64", "linux-arm64"],
+                git_commit="b" * 40,
+            ),
+            "disagrees with requested matrix `git_commit`",
+            "reject_cross_commit_attribution",
+        )
+
+        # 32-bit `x86` (`i686`) RDSEED PASS must NOT satisfy 64-bit `x86_64 RDSEED` matrix evidence
+        i686_dir = tdir / "i686_only"
+        i686_dir.mkdir()
+        p_i686 = _synthetic_probe(arch="x86")
+        rep_i686 = dict(
+            rep_x86,
+            target_id="local-host",
+            cpu=dict(rep_x86["cpu"], arch="x86"),
+            toolchain=dict(rep_x86["toolchain"], target_triple="i686-unknown-linux-gnu"),
+            profile_results=[p_i686],
+        )
+        (i686_dir / "i686.json").write_text(json.dumps(rep_i686), encoding="utf-8")
+        i686_sum, i686_md = summarize_matrix_reports(
+            i686_dir,
+            expected_targets=["local-host"],
+            git_commit=syn_sha,
+            github_run_url="https://github.com/mutedloop/clathrate/actions/runs/12345",
+        )
+        if i686_sum["rdseed_positive_evidence"] or "Positive `x86_64 RDSEED` execution in this run**: `yes`" in i686_md:
+            raise RuntimeError(f"32-bit x86 RDSEED was wrongly credited as x86_64 RDSEED: {i686_sum!r}")
     checks += 1
 
     # 7. Reject invalid SKIPPED (matching arch or quorum_ok=True), invalid UNSUPPORTED, and unknown keys

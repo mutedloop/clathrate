@@ -190,7 +190,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
     "tools/dependency_policy_audit.py": "fa8925a5a871a2298347d4a26a60cd19c2689947eadb76abca3696d610be6c27",
-    "tools/hw_rng_compat_runner.py": "8c52ea68df690e063e13c5d80bee602b1a2dee05228ec869b8cfcf660e5948a4",
+    "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
 }
