@@ -1,0 +1,292 @@
+# SPDX-FileCopyrightText: 2026 mutedloop
+# SPDX-License-Identifier: Apache-2.0
+
+# Opt-in native RDSEED (x86_64) and FEAT_RNG / RNDRRS (ARM64) hardware compatibility workflow (#24).
+#
+# Assurance boundary:
+# - Exercises functional CPU capability detection, bounded hardware reads, transient underflow
+#   handling, error-buffer zeroization, unaligned-tail preservation, and MonitoredSource startup
+#   across reviewed `main`-branch code without raw random output in logs or artifacts.
+# - Functional compatibility does NOT establish physical noise qualification or infer/increase
+#   `CpuHwRngSource` min-entropy credit (`ENT-03` and `RB-04` remain open).
+# - Intentionally kept outside required pull-request branch protection.
+
+name: Hardware TRNG Compatibility (Opt-In)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_secondary_os:
+        description: 'Include secondary Windows x86_64 and macOS x86_64 RDSEED hosts alongside primary Linux x86_64 + Linux ARM64'
+        required: false
+        default: false
+        type: boolean
+      attempts:
+        description: 'Bounded 8-byte hardware read sweep attempts per profile (16..128)'
+        required: false
+        default: '32'
+        type: choice
+        options:
+          - '16'
+          - '32'
+          - '64'
+          - '128'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare_matrix:
+    name: Select Native Hardware Compatibility Matrix
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix_json: ${{ steps.matrix.outputs.matrix_json }}
+      expected_targets: ${{ steps.matrix.outputs.expected_targets }}
+    steps:
+      - name: Build target matrix
+        id: matrix
+        env:
+          INCLUDE_SECONDARY: ${{ inputs.include_secondary_os == true && 'true' || 'false' }}
+        run: |
+          python3 -BOO - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          entries = [
+              {
+                  "target_id": "linux-x86_64",
+                  "runner": "ubuntu-latest",
+                  "instruction": "RDSEED",
+                  "expected_arch": "x86_64",
+                  "expected_rust_host": "x86_64-unknown-linux-gnu",
+              },
+              {
+                  "target_id": "linux-arm64",
+                  "runner": "ubuntu-24.04-arm",
+                  "instruction": "RNDRRS",
+                  "expected_arch": "aarch64",
+                  "expected_rust_host": "aarch64-unknown-linux-gnu",
+              },
+          ]
+          if os.environ.get("INCLUDE_SECONDARY") == "true":
+              entries.extend(
+                  [
+                      {
+                          "target_id": "windows-x86_64",
+                          "runner": "windows-latest",
+                          "instruction": "RDSEED",
+                          "expected_arch": "x86_64",
+                          "expected_rust_host": "x86_64-pc-windows-msvc",
+                      },
+                      {
+                          "target_id": "macos-x86_64",
+                          "runner": "macos-26-intel",
+                          "instruction": "RDSEED",
+                          "expected_arch": "x86_64",
+                          "expected_rust_host": "x86_64-apple-darwin",
+                      },
+                  ]
+              )
+
+          matrix_payload = json.dumps({"include": entries}, separators=(",", ":"))
+          expected_csv = ",".join(e["target_id"] for e in entries)
+          out_path = Path(os.environ["GITHUB_OUTPUT"])
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"matrix_json={matrix_payload}\n")
+              fh.write(f"expected_targets={expected_csv}\n")
+          print(f"Selected hardware compatibility targets: {expected_csv}")
+          PY
+
+  hw_compat:
+    name: Hardware Compatibility [${{ matrix.target_id }}] (${{ matrix.runner }}, ${{ matrix.instruction }})
+    needs: [prepare_matrix]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare_matrix.outputs.matrix_json) }}
+    steps:
+      - name: Record runner allocation and verify native host architecture
+        id: os_probe
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.expected_arch }}
+          TARGET_ID: ${{ matrix.target_id }}
+        run: |
+          ARCH="$(uname -m | tr -d '\r\n')"
+          NORM_ARCH="$ARCH"
+          if [ "$ARCH" = "AMD64" ]; then
+            NORM_ARCH="x86_64"
+          elif [ "$ARCH" = "arm64" ]; then
+            NORM_ARCH="aarch64"
+          fi
+          echo "Target ID: $TARGET_ID"
+          echo "Runner name: ${RUNNER_NAME:-hosted}"
+          echo "Host uname: $(uname -srm)"
+          if [ "$NORM_ARCH" != "$EXPECTED_ARCH" ]; then
+            echo "error: expected native architecture $EXPECTED_ARCH for $TARGET_ID, got $ARCH" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Verify Rust target triple and offline runner self-tests
+        shell: bash
+        env:
+          EXPECTED_RUST_HOST: ${{ matrix.expected_rust_host }}
+        run: |
+          HOST_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }' | tr -d '\r\n')"
+          rustc -vV
+          cargo -V
+          if [ "$HOST_TRIPLE" != "$EXPECTED_RUST_HOST" ]; then
+            echo "error: expected Rust host triple $EXPECTED_RUST_HOST, got $HOST_TRIPLE" >&2
+            exit 1
+          fi
+          PY_BIN="$(command -v python3 || command -v python)"
+          "$PY_BIN" --version
+          "$PY_BIN" -BOO tools/hw_rng_compat_runner.py --self-test
+
+      - name: Run deterministic contract tests and live hardware compatibility probe
+        shell: bash
+        env:
+          TARGET_ID: ${{ matrix.target_id }}
+          EXPECTED_INSTR: ${{ matrix.instruction }}
+          ATTEMPTS: ${{ inputs.attempts || '32' }}
+        run: |
+          PY_BIN="$(command -v python3 || command -v python)"
+          cargo test --locked -p clathrate-sys --test hardware_rng_compatibility
+          "$PY_BIN" -BOO tools/hw_rng_compat_runner.py \
+            --run \
+            --target-id "$TARGET_ID" \
+            --expected-instruction "$EXPECTED_INSTR" \
+            --attempts "$ATTEMPTS" \
+            --profiles debug,release \
+            --json-out "target/hw-rng/${TARGET_ID}/report.json" \
+            --markdown-out "target/hw-rng/${TARGET_ID}/summary.md"
+
+      - name: Upload sanitized host compatibility evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hw-rng-report-${{ matrix.target_id }}
+          path: target/hw-rng/${{ matrix.target_id }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  classify_matrix:
+    name: Classify Matrix Outcome (Compatibility, Unsupported, or Runner Allocation)
+    needs: [prepare_matrix, hw_compat]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download per-host compatibility artifacts (if any)
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hw-rng-report-*
+          path: target/hw-rng-collected
+          merge-multiple: false
+
+      - name: Classify matrix outcomes, missing hardware, and contract status
+        env:
+          EXPECTED_TARGETS: ${{ needs.prepare_matrix.outputs.expected_targets }}
+          API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p target/hw-rng-collected target/hw-rng-summary
+          python3 -BOO - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import urllib.request
+
+          api_url = os.environ.get("API_URL", "https://api.github.com").rstrip("/")
+          repo = os.environ.get("REPO", "mutedloop/clathrate")
+          run_id = os.environ.get("RUN_ID", "")
+          run_attempt = os.environ.get("RUN_ATTEMPT", "1")
+          token = os.environ.get("GH_TOKEN", "")
+
+          if run_id and token:
+              url = f"{api_url}/repos/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      Path("target/hw-rng-jobs.json").write_bytes(resp.read())
+              except Exception as exc:
+                  print(f"::warning::Unable to query Actions jobs API: {exc}")
+          PY
+
+          JOBS_ARG=()
+          if [ -f target/hw-rng-jobs.json ]; then
+            JOBS_ARG=(--jobs-json target/hw-rng-jobs.json)
+          fi
+
+          python3 -BOO tools/hw_rng_compat_runner.py \
+            --summarize-dir target/hw-rng-collected \
+            --expected-targets "$EXPECTED_TARGETS" \
+            "${JOBS_ARG[@]}" \
+            --json-out target/hw-rng-summary/matrix-summary.json \
+            --markdown-out target/hw-rng-summary/matrix-summary.md
+
+          python3 -BOO - <<'PY'
+          import json
+          from pathlib import Path
+
+          summary = json.loads(Path("target/hw-rng-summary/matrix-summary.json").read_text(encoding="utf-8"))
+          for entry in summary.get("targets", []):
+              cls = entry.get("classification")
+              tid = entry.get("target_id")
+              if cls == "RUNNER_ALLOCATION_FAILURE":
+                  print(
+                      f"::warning title=Runner Allocation Failure ({tid})::"
+                      f"Hosted runner for {tid} was never allocated (pool queue timeout; no contract failure)."
+                  )
+              elif cls == "INCONCLUSIVE":
+                  print(
+                      f"::warning title=Inconclusive Hardware Depletion ({tid})::"
+                      f"{tid} advertised its CPU TRNG feature and passed zeroization/quorum contracts, "
+                      "but 0 reads succeeded within the bounded attempt budget."
+                  )
+          PY
+
+      - name: Upload aggregated hardware compatibility matrix summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hw-rng-matrix-summary
+          path: target/hw-rng-summary/
+          if-no-files-found: warn
+          retention-days: 30

@@ -117,6 +117,61 @@ coverage runs separately on reviewed `main`-branch code via
    gh workflow run macos-arm64.yml --repo mutedloop/clathrate --ref main -f runner=macos-15
    ```
 
+### Opt-in native `RDSEED` and `RNDRRS` hardware compatibility matrix
+
+[`hardware_rng_compatibility.rs`](../clathrate-sys/tests/hardware_rng_compatibility.rs),
+[`hw_rng_compat_runner.py`](../tools/hw_rng_compat_runner.py), and
+[`hardware-rng.yml`](../.github/workflows/hardware-rng.yml) (`#24` / `ENT-03` /
+`RB-04`) provide an opt-in functional hardware compatibility suite outside the
+`12` required PR checks:
+
+- **Scope boundary (not physical entropy qualification)**: Exercises CPU feature
+  detection (`x86.rdseed` vs `aarch64.rand`), `CpuHwRngSource::is_available()`,
+  bounded `8 B` single-word sweeps, `16 B` multi-word reads, `15 B` unaligned
+  tail preservation (`[8..15]` untouched on `Ok(8)`), error-buffer zeroization,
+  SP 800-90B `MonitoredSource` startup behavior, and default `ClathrateRbg256`
+  quorum independence. Logs and uploaded JSON/Markdown artifacts record **only**
+  sanitized OS/CPU/toolchain metadata and aggregate counters—never raw random
+  bytes, seed words, or hex digests—and never infer or increase physical
+  entropy credit (`CpuHwRngSource` remains fixed at `4,000` mbit/`u64`;
+  `ENT-03` and `RB-04` remain open).
+- **Result classifications**:
+  - `PASS`: CPU feature advertised, all buffer/health/quorum contracts held, and
+    at least one hardware seed read succeeded (`compatibility_evidence: true`).
+  - `UNSUPPORTED`: CPU feature unadvertised on host silicon; documented
+    fail-closed error and buffer-zeroization contracts verified
+    (`compatibility_evidence: false`, negative-path evidence only).
+  - `INCONCLUSIVE`: CPU feature advertised and all zeroization/quorum contracts
+    held, but `0` reads succeeded within the bounded attempt budget due to
+    transient hardware conditioner depletion (`compatibility_evidence: false`).
+  - `SKIPPED`: Host architecture outside the requested instruction filter
+    (`compatibility_evidence: false`).
+  - `RUNNER_ALLOCATION_FAILURE`: GitHub Actions never allocated a hosted VM
+    (`runner_id=0`, `0` steps executed; `compatibility_evidence: false`).
+  - `FAIL`: Contract violation (unzeroized error buffer, modified unaligned
+    tail, spurious availability without feature flag, or unexpected startup
+    quarantine).
+- **Run locally or dispatch on `main`**:
+  ```sh
+  # Offline verifier regressions + deterministic & live host contract tests:
+  python3 -BOO tools/hw_rng_compat_runner.py --self-test
+  cargo test --locked -p clathrate-sys --test hardware_rng_compatibility
+
+  # Generate sanitized local JSON + Markdown compatibility report under target/:
+  python3 -BOO tools/hw_rng_compat_runner.py \
+    --run \
+    --target-id local-host \
+    --json-out target/hw-rng/local/report.json \
+    --markdown-out target/hw-rng/local/summary.md
+
+  # Require positive instruction execution (exits non-zero unless classification == PASS):
+  python3 -BOO tools/hw_rng_compat_runner.py --run --require-pass
+
+  # Dispatch on reviewed main (primary Linux x86_64 + Linux ARM64 matrix, or + Windows/macOS Intel):
+  gh workflow run hardware-rng.yml --repo mutedloop/clathrate --ref main
+  gh workflow run hardware-rng.yml --repo mutedloop/clathrate --ref main -f include_secondary_os=true
+  ```
+
 ## Side-channel checks and scope limits
 
 Two automated checks cover `SIDE-01` in [CI](../.github/workflows/ci.yml):
