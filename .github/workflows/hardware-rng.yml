@@ -182,11 +182,12 @@ jobs:
             --markdown-out "target/hw-rng/${TARGET_ID}/summary.md"
 
       - name: Upload sanitized host compatibility evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hw-rng-report-${{ matrix.target_id }}
           path: target/hw-rng/${{ matrix.target_id }}/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
   classify_matrix:

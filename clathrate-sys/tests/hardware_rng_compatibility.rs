@@ -19,7 +19,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -331,29 +331,66 @@ fn resolve_safe_report_path(raw: &str) -> PathBuf {
         "CLATHRATE_HW_RNG_REPORT_PATH must not be empty when set"
     );
     let candidate = PathBuf::from(trimmed);
+    assert!(
+        !candidate
+            .components()
+            .any(|c| matches!(c, Component::ParentDir)),
+        "CLATHRATE_HW_RNG_REPORT_PATH must not contain '..' parent traversal components"
+    );
+
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root");
-    let resolved = if candidate.is_absolute() {
+    let raw_joined = if candidate.is_absolute() {
         candidate
     } else {
         workspace_root.join(candidate)
     };
 
-    // Never allow writing probe artifacts into tracked workspace directories outside `target/`.
-    if let Ok(rel) = resolved.strip_prefix(workspace_root) {
-        let first = rel
-            .components()
-            .next()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .unwrap_or_default();
-        assert!(
-            first == "target",
-            "CLATHRATE_HW_RNG_REPORT_PATH inside workspace must reside under target/ (got {})",
-            rel.display()
-        );
+    let mut normalized = PathBuf::new();
+    for comp in raw_joined.components() {
+        if !matches!(comp, Component::CurDir) {
+            normalized.push(comp.as_os_str());
+        }
     }
-    resolved
+
+    // Canonicalize the deepest existing ancestor so symlinks into tracked workspace dirs are caught.
+    let canon_ws =
+        fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+    let mut existing_anc = normalized.as_path();
+    let mut trailing_parts: Vec<std::ffi::OsString> = Vec::new();
+    while !existing_anc.exists() {
+        if let Some(name) = existing_anc.file_name() {
+            trailing_parts.push(name.to_os_string());
+        }
+        match existing_anc.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => existing_anc = parent,
+            _ => break,
+        }
+    }
+    let mut effective =
+        fs::canonicalize(existing_anc).unwrap_or_else(|_| existing_anc.to_path_buf());
+    for part in trailing_parts.iter().rev() {
+        effective.push(part);
+    }
+
+    for ws_base in [workspace_root, canon_ws.as_path()] {
+        for path_view in [normalized.as_path(), effective.as_path()] {
+            if let Ok(rel) = path_view.strip_prefix(ws_base) {
+                let first = rel
+                    .components()
+                    .next()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                assert!(
+                    first == "target" && rel.components().count() >= 2,
+                    "CLATHRATE_HW_RNG_REPORT_PATH inside workspace must reside under target/ (got {})",
+                    rel.display()
+                );
+            }
+        }
+    }
+    normalized
 }
 
 fn verify_live_default_rbg_quorum() -> bool {
@@ -1120,6 +1157,14 @@ fn env_validation_and_stdout_report_fail_closed() {
         ("CLATHRATE_HW_RNG_ATTEMPTS", "9999"),
         ("CLATHRATE_HW_RNG_REQUIRE_PASS", "maybe"),
         ("CLATHRATE_HW_RNG_REPORT_PATH", "docs/forbidden_report.json"),
+        (
+            "CLATHRATE_HW_RNG_REPORT_PATH",
+            "./docs/forbidden_report.json",
+        ),
+        (
+            "CLATHRATE_HW_RNG_REPORT_PATH",
+            "target/../docs/forbidden_report.json",
+        ),
     ] {
         let out = Command::new(&exe)
             .args([

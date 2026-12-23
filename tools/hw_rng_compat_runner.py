@@ -81,15 +81,51 @@ EXPECTED_HOST_REPORT_KEYS = frozenset(
         "compatibility_evidence",
     }
 )
+EXPECTED_OS_KEYS = frozenset({"system", "kernel_release", "summary", "page_size_bytes"})
+EXPECTED_CPU_KEYS = frozenset(
+    {
+        "arch",
+        "model_summary",
+        "requested_instruction",
+        "arch_instruction",
+        "feature_flag_name",
+        "feature_advertised",
+        "os_cpu_flag_source",
+        "os_cpu_flag_observed",
+    }
+)
+EXPECTED_TOOLCHAIN_KEYS = frozenset(
+    {"rustc_version", "cargo_version", "llvm_version", "target_triple"}
+)
 
 GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RAW_HEX_TOKEN_RE = re.compile(r"\b(?:0x[0-9a-fA-F]{6,}|[0-9a-fA-F]{16,})\b")
-LOCAL_USER_PATH_RE = re.compile(r"(?:/Users/[^\s\"'`]+|/home/[^\s\"'`]+|[A-Za-z]:\\\\Users\\\\[^\s\"'`]+)")
+LOCAL_USER_PATH_RE = re.compile(
+    r"(?:/Users/[^\s\"'`]+|/home/[^\s\"'`]+|[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[^\s\"'`]+)"
+)
 FORBIDDEN_KEY_SUBSTRINGS = ("seed", "raw_byte", "sample_hex", "output_hex", "secret", "digest_hex")
 
 
 class CompatibilityRunnerError(RuntimeError):
     """Raised when a probe output, schema invariant, or secret-redaction check fails."""
+
+
+def resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
+    for part in raw_path.parts:
+        if part == "..":
+            raise CompatibilityRunnerError(
+                f"output path must not contain '..' parent traversal components: {raw_path.name!r}"
+            )
+    resolved = (raw_path if raw_path.is_absolute() else (Path.cwd() / raw_path)).resolve()
+    canon_repo = repo_root.resolve()
+    canon_target = (canon_repo / "target").resolve()
+    if resolved == canon_repo or resolved == canon_target or (
+        resolved.is_relative_to(canon_repo) and not resolved.is_relative_to(canon_target)
+    ):
+        raise CompatibilityRunnerError(
+            f"output path inside repository must reside under target/: {raw_path.name!r}"
+        )
+    return resolved
 
 
 def sanitize_metadata_text(raw: str) -> str:
@@ -550,6 +586,48 @@ def validate_host_report(report: dict[str, Any]) -> None:
 
     _require_nonempty_str(report, "target_id")
     _require_nonempty_str(report, "timestamp_utc")
+    run_url = report.get("github_run_url")
+    if run_url is not None and (
+        not isinstance(run_url, str)
+        or not run_url.startswith(("https://", "http://"))
+        or "/actions/runs/" not in run_url
+    ):
+        raise CompatibilityRunnerError(f"invalid github_run_url: {run_url!r}")
+
+    os_meta = report.get("os")
+    if not isinstance(os_meta, dict) or set(os_meta.keys()) != EXPECTED_OS_KEYS:
+        raise CompatibilityRunnerError(f"invalid host report `os` object: {os_meta!r}")
+    _require_nonempty_str(os_meta, "system")
+    _require_nonempty_str(os_meta, "kernel_release")
+    _require_nonempty_str(os_meta, "summary")
+    ps = os_meta.get("page_size_bytes")
+    if ps is not None and (type(ps) is not int or ps <= 0):
+        raise CompatibilityRunnerError(f"invalid os.page_size_bytes: {ps!r}")
+
+    cpu_meta = report.get("cpu")
+    if not isinstance(cpu_meta, dict) or set(cpu_meta.keys()) != EXPECTED_CPU_KEYS:
+        raise CompatibilityRunnerError(f"invalid host report `cpu` object: {cpu_meta!r}")
+    cpu_arch = _require_nonempty_str(cpu_meta, "arch")
+    _require_nonempty_str(cpu_meta, "model_summary")
+    cpu_req = _require_nonempty_str(cpu_meta, "requested_instruction")
+    cpu_instr = _require_nonempty_str(cpu_meta, "arch_instruction")
+    cpu_flag_name = _require_nonempty_str(cpu_meta, "feature_flag_name")
+    cpu_adv = _require_bool(cpu_meta, "feature_advertised")
+    _require_nonempty_str(cpu_meta, "os_cpu_flag_source")
+    os_flag_obs = cpu_meta.get("os_cpu_flag_observed")
+    if os_flag_obs is not None and type(os_flag_obs) is not bool:
+        raise CompatibilityRunnerError(f"invalid cpu.os_cpu_flag_observed: {os_flag_obs!r}")
+    if cpu_req not in VALID_REQUESTED_INSTRUCTIONS:
+        raise CompatibilityRunnerError(f"invalid cpu.requested_instruction: {cpu_req!r}")
+    if cpu_instr not in VALID_ARCH_INSTRUCTIONS:
+        raise CompatibilityRunnerError(f"invalid cpu.arch_instruction: {cpu_instr!r}")
+
+    tc_meta = report.get("toolchain")
+    if not isinstance(tc_meta, dict) or set(tc_meta.keys()) != EXPECTED_TOOLCHAIN_KEYS:
+        raise CompatibilityRunnerError(f"invalid host report `toolchain` object: {tc_meta!r}")
+    for tc_key in EXPECTED_TOOLCHAIN_KEYS:
+        _require_nonempty_str(tc_meta, tc_key)
+
     classification = _require_nonempty_str(report, "classification")
     if classification not in VALID_CLASSIFICATIONS:
         raise CompatibilityRunnerError(f"invalid host report classification: {classification!r}")
@@ -565,10 +643,25 @@ def validate_host_report(report: dict[str, Any]) -> None:
 
     if not isinstance(profiles, list) or not profiles:
         raise CompatibilityRunnerError("host report must contain non-empty profile_results")
+    seen_build_profiles: set[str] = set()
     for p in profiles:
         if not isinstance(p, dict):
             raise CompatibilityRunnerError("profile entry must be a dict")
         validate_probe_payload(p)
+        bprof = p["build_profile"]
+        if bprof in seen_build_profiles:
+            raise CompatibilityRunnerError(f"duplicate build_profile {bprof!r} in profile_results")
+        seen_build_profiles.add(bprof)
+        if (
+            p["arch"] != cpu_arch
+            or p["requested_instruction"] != cpu_req
+            or p["arch_instruction"] != cpu_instr
+            or p["feature_flag_name"] != cpu_flag_name
+            or p["feature_advertised"] != cpu_adv
+        ):
+            raise CompatibilityRunnerError(
+                "host report `cpu` metadata disagrees with `profile_results` capability fields"
+            )
 
     expected_combined = combine_profile_classifications(profiles)
     if classification != expected_combined:
@@ -740,7 +833,12 @@ def summarize_matrix_reports(
         for path in sorted(reports_dir.rglob("*.json")):
             if path.name == "matrix-summary.json":
                 continue
-            data = json.loads(path.read_text(encoding="utf-8"))
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise CompatibilityRunnerError(
+                    f"malformed report JSON in {path.name}: {exc}"
+                ) from exc
             if not isinstance(data, dict):
                 raise CompatibilityRunnerError(f"non-object report file: {path.name}")
             validate_host_report(data)
@@ -756,7 +854,7 @@ def summarize_matrix_reports(
                 continue
             jname = str(job.get("name") or "")
             for tid in expected_targets:
-                if f"[{tid}]" in jname or f"({tid})" in jname or tid in jname:
+                if f"[{tid}]" in jname or f"({tid})" in jname:
                     jobs_by_target[tid] = job
 
     ordered_targets = list(dict.fromkeys(list(expected_targets) + sorted(loaded.keys())))
@@ -854,6 +952,7 @@ def summarize_matrix_reports(
                 "compatibility_evidence": False,
             }
         )
+        validate_host_report(entries[-1])
 
     rdseed_passed = any(
         e["classification"] == "PASS" and e["cpu"]["arch_instruction"] == "RDSEED" for e in entries
@@ -1165,14 +1264,18 @@ def run_self_tests() -> int:
         "SECRET_OR_RAW_HEX_LEAK",
         "reject_forbidden_key",
     )
-    _expect_runner_error(
-        lambda: audit_no_raw_random_material(
-            "/Users/alice/secret/report.json",
-            context="test path",
-        ),
-        "SECRET_OR_PATH_POLICY",
-        "reject_local_user_path",
-    )
+    for bad_path in (
+        "/Users/alice/secret/report.json",
+        "/home/bob/secret/report.json",
+        r"C:\Users\alice\secret\report.json",
+        "C:\\\\Users\\\\alice\\\\secret\\\\report.json",
+        "C:/Users/alice/secret/report.json",
+    ):
+        _expect_runner_error(
+            lambda bp=bad_path: audit_no_raw_random_material(bp, context="test path"),
+            "SECRET_OR_PATH_POLICY",
+            f"reject_local_user_path_{bad_path[:8]}",
+        )
     checks += 1
 
     # 5. Profile combination rules (PASS + INCONCLUSIVE -> PASS; any FAIL -> FAIL; conflicting -> error)
@@ -1343,12 +1446,72 @@ def run_self_tests() -> int:
         if ab_by_tid["macos-x86_64"] != "RUNNER_ALLOCATION_FAILURE":
             raise RuntimeError(f"expected RUNNER_ALLOCATION_FAILURE for abandoned job, got {ab_by_tid!r}")
 
-        # Duplicate target_id report files fail closed
+        # Prefix target IDs (`linux-arm64` vs `linux-arm64-16k`) do not cross-contaminate job matching
+        prefix_sum, _ = summarize_matrix_reports(
+            tdir,
+            expected_targets=["linux-x86_64", "linux-arm64-new", "linux-arm64-new-16k"],
+            jobs_payload={
+                "jobs": [
+                    {
+                        "name": "Hardware Compatibility [linux-arm64-new-16k]",
+                        "conclusion": "cancelled",
+                        "runner_id": 0,
+                        "steps": [],
+                    },
+                    {
+                        "name": "Hardware Compatibility [linux-arm64-new]",
+                        "conclusion": "failure",
+                        "runner_id": 99,
+                        "steps": [{"name": "Run probe", "conclusion": "failure"}],
+                    },
+                ]
+            },
+            git_commit=syn_sha,
+        )
+        pref_by_tid = {t["target_id"]: t["classification"] for t in prefix_sum["targets"]}
+        if (
+            pref_by_tid["linux-arm64-new"] != "FAIL"
+            or pref_by_tid["linux-arm64-new-16k"] != "RUNNER_ALLOCATION_FAILURE"
+        ):
+            raise RuntimeError(f"prefix job-name collision detected: {pref_by_tid!r}")
+
+        # Duplicate target_id report files and truncated JSON files fail closed with CompatibilityRunnerError
         (tdir / "dup-x86.json").write_text(json.dumps(rep_x86), encoding="utf-8")
         _expect_runner_error(
             lambda: summarize_matrix_reports(tdir, expected_targets=["linux-x86_64"], git_commit=syn_sha),
             "duplicate target_id",
             "reject_duplicate_target_id",
+        )
+        (tdir / "dup-x86.json").unlink()
+        (tdir / "truncated.json").write_text("{not-valid-json", encoding="utf-8")
+        _expect_runner_error(
+            lambda: summarize_matrix_reports(tdir, expected_targets=["linux-x86_64"], git_commit=syn_sha),
+            "malformed report JSON",
+            "reject_truncated_report_json",
+        )
+        (tdir / "truncated.json").unlink()
+
+        # Tampered nested `os` / `cpu` / `toolchain` schemas or `cpu` vs `profile_results` mismatches fail closed
+        bad_os_rep = dict(rep_x86, os="not-a-dict")
+        _expect_runner_error(
+            lambda: validate_host_report(bad_os_rep),
+            "invalid host report `os` object",
+            "reject_non_dict_os",
+        )
+        mismatched_cpu_rep = dict(
+            rep_x86,
+            cpu=dict(rep_x86["cpu"], arch_instruction="RNDRRS"),
+        )
+        _expect_runner_error(
+            lambda: validate_host_report(mismatched_cpu_rep),
+            "disagrees with `profile_results`",
+            "reject_cpu_vs_profile_mismatch",
+        )
+        dup_prof_rep = dict(rep_x86, profile_results=[p_rdseed, p_rdseed])
+        _expect_runner_error(
+            lambda: validate_host_report(dup_prof_rep),
+            "duplicate build_profile",
+            "reject_duplicate_build_profile",
         )
     checks += 1
 
@@ -1371,6 +1534,23 @@ def run_self_tests() -> int:
         "unexpected probe schema keys",
         "reject_unknown_probe_key",
     )
+    checks += 1
+
+    # 8. Reject output paths inside tracked workspace directories or using `..` traversal
+    fake_repo = Path(__file__).resolve().parent.parent
+    for unsafe_out in (
+        fake_repo / "docs" / "forbidden.json",
+        Path("target/../docs/forbidden.json"),
+        fake_repo / "target",
+    ):
+        _expect_runner_error(
+            lambda p=unsafe_out: resolve_safe_output_path(p, fake_repo),
+            "output path",
+            f"reject_unsafe_output_path_{unsafe_out.name}",
+        )
+    safe_target_out = resolve_safe_output_path(fake_repo / "target" / "hw-rng" / "ok.json", fake_repo)
+    if not safe_target_out.as_posix().endswith("/target/hw-rng/ok.json"):
+        raise RuntimeError(f"unexpected resolved safe output path: {safe_target_out}")
     checks += 1
 
     return checks
@@ -1435,13 +1615,27 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
+        safe_json_out = (
+            resolve_safe_output_path(args.json_out, repo_root)
+            if args.json_out is not None
+            else None
+        )
+        safe_md_out = (
+            resolve_safe_output_path(args.markdown_out, repo_root)
+            if args.markdown_out is not None
+            else None
+        )
+
         if args.summarize_dir is not None:
             expected_targets = [t.strip() for t in args.expected_targets.split(",") if t.strip()]
-            jobs_payload = (
-                json.loads(args.jobs_json.read_text(encoding="utf-8"))
-                if args.jobs_json is not None and args.jobs_json.is_file()
-                else None
-            )
+            jobs_payload = None
+            if args.jobs_json is not None and args.jobs_json.is_file():
+                try:
+                    jobs_payload = json.loads(args.jobs_json.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise CompatibilityRunnerError(
+                        f"malformed jobs JSON in {args.jobs_json.name}: {exc}"
+                    ) from exc
             mat_sum, mat_md = summarize_matrix_reports(
                 args.summarize_dir,
                 expected_targets=expected_targets,
@@ -1449,12 +1643,12 @@ def main(argv: list[str] | None = None) -> int:
                 git_commit=detect_git_commit(repo_root),
                 github_run_url=detect_github_run_url(),
             )
-            if args.json_out is not None:
-                args.json_out.parent.mkdir(parents=True, exist_ok=True)
-                args.json_out.write_text(json.dumps(mat_sum, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            if args.markdown_out is not None:
-                args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-                args.markdown_out.write_text(mat_md, encoding="utf-8")
+            if safe_json_out is not None:
+                safe_json_out.parent.mkdir(parents=True, exist_ok=True)
+                safe_json_out.write_text(json.dumps(mat_sum, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if safe_md_out is not None:
+                safe_md_out.parent.mkdir(parents=True, exist_ok=True)
+                safe_md_out.write_text(mat_md, encoding="utf-8")
             step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if step_summary:
                 with Path(step_summary).open("a", encoding="utf-8") as fh:
@@ -1483,12 +1677,12 @@ def main(argv: list[str] | None = None) -> int:
                 profiles=profs,
             )
             md = render_host_markdown(report)
-            if args.json_out is not None:
-                args.json_out.parent.mkdir(parents=True, exist_ok=True)
-                args.json_out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            if args.markdown_out is not None:
-                args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-                args.markdown_out.write_text(md, encoding="utf-8")
+            if safe_json_out is not None:
+                safe_json_out.parent.mkdir(parents=True, exist_ok=True)
+                safe_json_out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if safe_md_out is not None:
+                safe_md_out.parent.mkdir(parents=True, exist_ok=True)
+                safe_md_out.write_text(md, encoding="utf-8")
             step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if step_summary:
                 with Path(step_summary).open("a", encoding="utf-8") as fh:

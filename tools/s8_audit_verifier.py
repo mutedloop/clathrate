@@ -174,7 +174,7 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
     "clathrate-sys/tests/entropy_source_model.rs": "be59281b959e0200f4aa00e791e03e9ddebc581d4aa09d468282d221ce049f68",
-    "clathrate-sys/tests/hardware_rng_compatibility.rs": "4b295c57f33bf69bc3b898a54f636ef3533b516f71fd64e912a2e7b739f06487",
+    "clathrate-sys/tests/hardware_rng_compatibility.rs": "e6ec6d3e7e178187d6d9fc04af9bfa2fca1d8d58b696d8c74eb2417b80a87b36",
     "clathrate-sys/tests/vmgenid_snapshot_probe.rs": "5b137c67eedc53ef4a79bc0fbe185c2874a3ac7e7e22e22b076b958a54b076e2",
     "deny.toml": "3c5b0eefd791177224269a4ea6cbf552075a9c9dd145b9f9194a80b75834232f",
     "fuzz/.gitignore": "21304d2b6a51ad716ebfcf0def767875b3b8b49ccb1d6a53a3a3eb90e954042c",
@@ -190,7 +190,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
     "tools/dependency_policy_audit.py": "fa8925a5a871a2298347d4a26a60cd19c2689947eadb76abca3696d610be6c27",
-    "tools/hw_rng_compat_runner.py": "7632e77d6b25af919ecdf82f5ffa956d7b24e4956b882b54e5188d23564f6453",
+    "tools/hw_rng_compat_runner.py": "bc949526c5e3379a803e9a005e03d0a85caaf681404029caa9a9d91534d12c7d",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
 }
