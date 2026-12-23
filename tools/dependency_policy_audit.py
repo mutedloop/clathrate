@@ -25,7 +25,7 @@ Capabilities:
        `root`-scoped exceptions never suppress `fuzz` findings (or vice versa), and validates complete JSONL
        diagnostics and per-check summary objects across both `Cargo.toml` and `fuzz/Cargo.toml`.
   3. Synthetic Pass & Failure Regression Suite (`--self-test`):
-     - Exercises 25 deterministic positive and negative fixtures under `python3 -BOO` (28 when end-to-end
+     - Exercises 27 deterministic positive and negative fixtures under `python3 -BOO` (30 when end-to-end
        `cargo-deny --offline` synthetic crate fixtures are enabled via `--with-cargo-deny` or
        `--cargo-deny-bin`).
 """
@@ -440,7 +440,7 @@ def load_and_validate_policy(
         tracking_issue = entry["tracking_issue"]
         rationale = entry["rationale"]
 
-        if kind not in {"advisory", "yanked", "license"}:
+        if not isinstance(kind, str) or kind not in ("advisory", "yanked", "license"):
             _fail(
                 category="INVALID_EXCEPTION_KIND",
                 workspace="repository",
@@ -1341,7 +1341,20 @@ def parse_cargo_deny_json_lines(
             )
             continue
 
-        if not isinstance(obj, dict) or obj.get("type") not in {"diagnostic", "summary", "log"}:
+        if not isinstance(obj, dict):
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=f"line {line_no}",
+                    detail=f"Unexpected JSON record shape in cargo-deny output: {ln[:160]!r}",
+                    remediation="Inspect cargo-deny JSON output schema.",
+                )
+            )
+            continue
+
+        rec_type = obj.get("type")
+        if not isinstance(rec_type, str) or rec_type not in ("diagnostic", "summary", "log"):
             failures.append(
                 format_policy_failure(
                     category="CARGO_DENY_MALFORMED_OUTPUT",
@@ -1353,7 +1366,6 @@ def parse_cargo_deny_json_lines(
             )
             continue
 
-        rec_type = obj["type"]
         fields = obj.get("fields")
         if not isinstance(fields, dict):
             failures.append(
@@ -1368,14 +1380,32 @@ def parse_cargo_deny_json_lines(
             continue
 
         if rec_type == "log":
-            level = str(fields.get("level") or "").upper()
+            raw_level = fields.get("level")
+            raw_log_msg = fields.get("message")
+            if (
+                not isinstance(raw_level, str)
+                or raw_level.upper() not in {"TRACE", "DEBUG", "INFO", "WARN", "ERROR"}
+                or not isinstance(raw_log_msg, str)
+                or not raw_log_msg.strip()
+            ):
+                failures.append(
+                    format_policy_failure(
+                        category="CARGO_DENY_MALFORMED_OUTPUT",
+                        workspace=workspace_label,
+                        subject=f"line {line_no}",
+                        detail=f"Malformed `log` record in cargo-deny output (missing valid level/message): {ln[:160]!r}",
+                        remediation="Inspect cargo-deny JSON log output schema.",
+                    )
+                )
+                continue
+            level = raw_level.upper()
             if level in {"ERROR", "WARN"}:
                 failures.append(
                     format_policy_failure(
                         category="CARGO_DENY_LOG_ERROR",
                         workspace=workspace_label,
                         subject=f"cargo-deny ({level})",
-                        detail=str(fields.get("message") or ln),
+                        detail=raw_log_msg,
                         remediation="Resolve cargo-deny configuration, advisory database fetch, or metadata error.",
                     )
                 )
@@ -1386,11 +1416,60 @@ def parse_cargo_deny_json_lines(
             summary_fields = fields
             continue
 
-        severity = str(fields.get("severity") or "")
-        code = str(fields.get("code") or "cargo-deny")
-        message = str(fields.get("message") or "policy violation")
-        labels = fields.get("labels") or []
-        spans = [str(lb.get("span") or "") for lb in labels if isinstance(lb, dict) and lb.get("span")]
+        raw_severity = fields.get("severity")
+        raw_code = fields.get("code")
+        raw_message = fields.get("message")
+        raw_labels = fields.get("labels", [])
+        raw_notes = fields.get("notes", [])
+        raw_advisory = fields.get("advisory")
+        labels_valid = isinstance(raw_labels, list) and all(
+            isinstance(lb, dict)
+            and isinstance(lb.get("span"), str)
+            and ("message" not in lb or isinstance(lb.get("message"), str))
+            for lb in raw_labels
+        )
+        notes_valid = isinstance(raw_notes, list) and all(isinstance(n, str) for n in raw_notes)
+        advisory_valid = raw_advisory is None or (
+            isinstance(raw_advisory, dict)
+            and ("id" not in raw_advisory or isinstance(raw_advisory.get("id"), str))
+            and ("title" not in raw_advisory or isinstance(raw_advisory.get("title"), str))
+            and (
+                "url" not in raw_advisory
+                or raw_advisory.get("url") is None
+                or isinstance(raw_advisory.get("url"), str)
+            )
+        )
+        if (
+            not isinstance(raw_severity, str)
+            or raw_severity not in ("error", "warning", "note", "help")
+            or not isinstance(raw_code, str)
+            or not raw_code.strip()
+            or not isinstance(raw_message, str)
+            or not raw_message.strip()
+            or not labels_valid
+            or not notes_valid
+            or not advisory_valid
+        ):
+            failures.append(
+                format_policy_failure(
+                    category="CARGO_DENY_MALFORMED_OUTPUT",
+                    workspace=workspace_label,
+                    subject=f"line {line_no}",
+                    detail=(
+                        "Malformed `diagnostic` record in cargo-deny output "
+                        "(expected valid severity, non-empty code/message, and well-typed labels/notes/advisory): "
+                        f"{ln[:160]!r}"
+                    ),
+                    remediation="Inspect cargo-deny JSON diagnostic output schema.",
+                )
+            )
+            continue
+
+        severity = raw_severity
+        code = raw_code
+        message = raw_message
+        labels = raw_labels
+        spans = [lb["span"] for lb in labels if isinstance(lb, dict) and isinstance(lb.get("span"), str) and lb["span"]]
         subject = spans[0] if spans else workspace_label
 
         if code in {
@@ -1410,16 +1489,16 @@ def parse_cargo_deny_json_lines(
             )
             continue
 
-        if severity in {"error", "warning"}:
-            advisory = fields.get("advisory") or {}
-            adv_id = advisory.get("id") if isinstance(advisory, dict) else None
-            adv_url = advisory.get("url") if isinstance(advisory, dict) else None
-            adv_title = advisory.get("title") if isinstance(advisory, dict) else None
-            extra_notes = "; ".join(str(n) for n in (fields.get("notes") or [])[:3])
-            if adv_id:
+        if severity in ("error", "warning"):
+            advisory = raw_advisory if isinstance(raw_advisory, dict) else {}
+            adv_id = advisory.get("id")
+            adv_url = advisory.get("url")
+            adv_title = advisory.get("title")
+            extra_notes = "; ".join(n for n in raw_notes[:3] if isinstance(n, str) and n)
+            if isinstance(adv_id, str) and adv_id:
                 subject = f"{subject} ({adv_id})"
-                detail = f"{adv_title or message}"
-                if adv_url:
+                detail = f"{adv_title if isinstance(adv_title, str) and adv_title else message}"
+                if isinstance(adv_url, str) and adv_url:
                     detail += f" [{adv_url}]"
             else:
                 detail = f"[{code}] {message}"
@@ -1772,7 +1851,7 @@ def run_self_tests(
     *,
     as_of: datetime.date | None = None,
     cargo_deny_bin: Path | None = None,
-    _include_active_exception_subtest: bool = True,
+    _nesting_depth: int = 0,
 ) -> int:
     live_date = as_of or datetime.datetime.now(datetime.timezone.utc).date()
     syn_date = SYNTHETIC_FIXTURE_DATE
@@ -2103,6 +2182,37 @@ def run_self_tests(
             )
         checks_run += 1
 
+        # 18b. Incomplete/unhashable `type`, `diagnostic`, and `log` objects fail closed even with a clean summary
+        for malformed_rec in (
+            {"type": [], "fields": {}},
+            {"type": {}, "fields": {}},
+            {"type": "diagnostic", "fields": {}},
+            {"type": "log", "fields": {}},
+            {"type": "log", "fields": {"level": "INFO", "message": "   "}},
+            {"type": "diagnostic", "fields": {"severity": "bogus", "code": "test", "message": "test"}},
+            {"type": "diagnostic", "fields": {"severity": "error", "code": "", "message": "missing code"}},
+            {"type": "diagnostic", "fields": {"severity": "note", "code": "test", "message": "ok", "labels": [42]}},
+            {"type": "diagnostic", "fields": {"severity": "note", "code": "test", "message": "ok", "labels": [{}]}},
+            {
+                "type": "diagnostic",
+                "fields": {
+                    "severity": "note",
+                    "code": "test",
+                    "message": "ok",
+                    "labels": [{"span": "crate", "message": 99}],
+                },
+            },
+            {"type": "diagnostic", "fields": {"severity": "error", "code": "test", "message": "ok", "notes": [42]}},
+            {"type": "diagnostic", "fields": {"severity": "error", "code": "test", "message": "ok", "advisory": 42}},
+        ):
+            rec_failures = parse_cargo_deny_json_lines(
+                json.dumps(malformed_rec) + "\n" + _synthetic_summary_json(),
+                workspace_label="root",
+            )
+            if not any("CARGO_DENY_MALFORMED_OUTPUT" in x for x in rec_failures):
+                raise RuntimeError(f"expected CARGO_DENY_MALFORMED_OUTPUT for {malformed_rec!r}, got {rec_failures!r}")
+        checks_run += 1
+
         # 19. Tampered cached `cargo-deny` executable is rejected by SHA-256 BEFORE execution
         host_key = (platform.system(), platform.machine())
         if host_key in PINNED_CARGO_DENY_ARCHIVES:
@@ -2235,8 +2345,10 @@ def run_self_tests(
         )
         checks_run += 1
 
-        # Disposable repository copy: lockfile mutation rejected AND active valid exception passes `run_self_tests`
-        if _include_active_exception_subtest:
+        # Disposable repository copy: lockfile mutation rejected AND active valid exceptions pass full `run_self_tests`
+        # Executed at `_nesting_depth <= 1` so nested runs on active-exception and future-dated checkouts also exercise
+        # `reject_lockfile_mutation` (`as_of=live_date`) and clean-template (`SYNTHETIC_CLEAN_DENY_TOML`) construction.
+        if _nesting_depth <= 1:
             mut_repo = tmp_dir / "mut_repo"
             mut_repo.mkdir()
             shutil.copy2(repo_root / "Cargo.toml", mut_repo / "Cargo.toml")
@@ -2259,7 +2371,7 @@ def run_self_tests(
             _expect_policy_error(
                 lambda: audit_repository(
                     mut_repo,
-                    as_of=syn_date,
+                    as_of=live_date,
                     with_cargo_deny=False,
                     mid_audit_hook=_touch_lockfile,
                 ),
@@ -2269,12 +2381,12 @@ def run_self_tests(
             checks_run += 1
 
             shutil.copy2(repo_root / "Cargo.lock", mut_repo / "Cargo.lock")
+
+            # Verify a root-only active exception passes both `audit_repository` and `run_self_tests` at `live_date`
+            # (constructed from SYNTHETIC_CLEAN_DENY_TOML so any pre-existing exception on `repo_root` cannot collide).
             active_exp = (live_date + datetime.timedelta(days=30)).isoformat()
             (mut_repo / "deny.toml").write_text(
-                (repo_root / "deny.toml")
-                .read_text(encoding="utf-8")
-                .replace('    "Unicode-3.0",\n', "")
-                .replace(
+                SYNTHETIC_CLEAN_DENY_TOML.replace('"Unicode-3.0", ', "").replace(
                     "exceptions = []",
                     'exceptions = [{ crate = "unicode-ident@1.0.27", allow = ["Unicode-3.0"] }]',
                 ),
@@ -2291,20 +2403,63 @@ def run_self_tests(
                 'owner = "@mutedloop"\n'
                 f'expires = "{active_exp}"\n'
                 'tracking_issue = "#26"\n'
-                'rationale = "Verify active repository exceptions pass both audit_repository and run_self_tests."\n',
+                'rationale = "Verify root-scoped repository exceptions pass audit_repository and run_self_tests."\n',
                 encoding="utf-8",
             )
             active_sum = audit_repository(mut_repo, as_of=live_date, with_cargo_deny=False)
             if active_sum["active_exceptions"] != 1:
-                raise RuntimeError(f"expected 1 active exception in disposable repo, got {active_sum!r}")
-            nested_count = run_self_tests(
-                mut_repo,
-                as_of=live_date,
-                cargo_deny_bin=None,
-                _include_active_exception_subtest=False,
+                raise RuntimeError(f"expected 1 active root exception in disposable repo, got {active_sum!r}")
+            if _nesting_depth == 0:
+                nested_count = run_self_tests(
+                    mut_repo,
+                    as_of=live_date,
+                    cargo_deny_bin=None,
+                    _nesting_depth=1,
+                )
+                if nested_count != 27:
+                    raise RuntimeError(
+                        f"expected 27 static checks in nested root-exception run_self_tests, got {nested_count}"
+                    )
+            checks_run += 1
+
+            # Verify a fuzz-only active exception at a future calendar date (`2027-04-01`, `expires = 2027-04-15`)
+            # also passes both `audit_repository` and `run_self_tests` with zero fixed-date coupling.
+            future_date = datetime.date(2027, 4, 1)
+            (mut_repo / "deny.toml").write_text(
+                SYNTHETIC_CLEAN_DENY_TOML.replace(', "NCSA"', "").replace(
+                    "exceptions = []",
+                    'exceptions = [{ crate = "libfuzzer-sys@0.4.13", allow = ["NCSA"] }]',
+                ),
+                encoding="utf-8",
             )
-            if nested_count < 20:
-                raise RuntimeError(f"unexpected nested run_self_tests count on active-exception repo: {nested_count}")
+            (mut_repo / "tools/dependency_exceptions.toml").write_text(
+                "schema_version = 1\n"
+                "max_expiry_days = 90\n"
+                "[[exceptions]]\n"
+                'id = "libfuzzer-sys@0.4.13"\n'
+                'kind = "license"\n'
+                'workspaces = ["fuzz"]\n'
+                'allow_licenses = ["NCSA"]\n'
+                'owner = "@mutedloop"\n'
+                'expires = "2027-04-15"\n'
+                'tracking_issue = "#26"\n'
+                'rationale = "Verify fuzz-scoped future-dated exceptions pass audit_repository and run_self_tests."\n',
+                encoding="utf-8",
+            )
+            fuzz_sum = audit_repository(mut_repo, as_of=future_date, with_cargo_deny=False)
+            if fuzz_sum["active_exceptions"] != 1:
+                raise RuntimeError(f"expected 1 active fuzz exception in disposable repo, got {fuzz_sum!r}")
+            if _nesting_depth == 0:
+                nested_fuzz_count = run_self_tests(
+                    mut_repo,
+                    as_of=future_date,
+                    cargo_deny_bin=None,
+                    _nesting_depth=1,
+                )
+                if nested_fuzz_count != 27:
+                    raise RuntimeError(
+                        f"expected 27 static checks in nested fuzz-exception run_self_tests, got {nested_fuzz_count}"
+                    )
             checks_run += 1
 
         # Optional 25, 26 & 27: End-to-end `cargo-deny --offline` synthetic Cargo fixture pass, fail & workspace isolation

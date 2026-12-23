@@ -6,8 +6,8 @@
   `leancrypto` provenance checks across both `Cargo.lock` (`66` crates) and
   `fuzz/Cargo.lock` (`13` crates) via [`deny.toml`](deny.toml),
   [`tools/dependency_exceptions.toml`](tools/dependency_exceptions.toml),
-  [`tools/dependency_policy_audit.py`](tools/dependency_policy_audit.py) (`25`
-  static / `28` live `cargo-deny 0.22.3` synthetic pass/failure fixtures with
+  [`tools/dependency_policy_audit.py`](tools/dependency_policy_audit.py) (`27`
+  static / `30` live `cargo-deny 0.22.3` synthetic pass/failure fixtures with
   workspace-isolated exception rendering, cached-binary SHA-256 verification,
   strict JSONL summary checks, and `BSD-3-Clause` + `BSD-2-Clause` `leancrypto`
   attribution in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)),
