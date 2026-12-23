@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added opt-in native `RDSEED` (`x86_64`) and `FEAT_RNG` / `RNDRRS` (`ARM64`)
+  hardware compatibility tests and sanitized reporting via
+  [`clathrate-sys/tests/hardware_rng_compatibility.rs`](clathrate-sys/tests/hardware_rng_compatibility.rs),
+  [`tools/hw_rng_compat_runner.py`](tools/hw_rng_compat_runner.py), and
+  [`.github/workflows/hardware-rng.yml`](.github/workflows/hardware-rng.yml),
+  distinguishing `PASS`, `UNSUPPORTED`, `INCONCLUSIVE`, `SKIPPED`,
+  `RUNNER_ALLOCATION_FAILURE`, and `FAIL` while emitting zero raw random output
+  and inferring no additional entropy credit (`#24`).
 - Added automated Cargo advisory, SPDX license, registry-source, and pinned C
   `leancrypto` provenance checks across both `Cargo.lock` (`66` crates) and
   `fuzz/Cargo.lock` (`13` crates) via [`deny.toml`](deny.toml),
