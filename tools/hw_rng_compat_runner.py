@@ -45,7 +45,6 @@ VALID_16B_OUTCOMES = frozenset(
         "unexpected_ok",
         "invalid_len",
         "skipped",
-        "missing_report",
     }
 )
 VALID_15B_OUTCOMES = frozenset(
@@ -57,7 +56,6 @@ VALID_15B_OUTCOMES = frozenset(
         "unexpected_ok",
         "invalid_len",
         "skipped",
-        "missing_report",
     }
 )
 VALID_MON_OUTCOMES = frozenset(
@@ -71,7 +69,6 @@ VALID_MON_OUTCOMES = frozenset(
         "invalid_state_after_ok",
         "monitor_construct_failed",
         "skipped",
-        "missing_report",
     }
 )
 EXPECTED_PROBE_KEYS = frozenset(
@@ -605,13 +602,13 @@ def validate_probe_payload(payload: dict[str, Any]) -> None:
         if (
             arch_matches
             or probe_ok
+            or quorum_ok
             or ok_8b != 0
             or err_8b != 0
             or out_16b != "skipped"
             or out_15b != "skipped"
             or out_mon != "skipped"
             or not contracts_ok
-            or not quorum_ok
         ):
             raise CompatibilityRunnerError("inconsistent SKIPPED probe payload")
     elif classification == "FAIL":
@@ -636,7 +633,78 @@ def combine_profile_classifications(profiles: list[dict[str, Any]]) -> str:
     raise CompatibilityRunnerError(f"conflicting profile classifications across runs: {classes!r}")
 
 
-def validate_host_report(report: dict[str, Any]) -> None:
+def _validate_platform_and_target_coherence(
+    *,
+    target_id: str,
+    os_system: str,
+    cpu_arch: str,
+    cpu_instr: str,
+    target_triple: str,
+) -> None:
+    if cpu_arch == "x86_64":
+        arch_triple_ok = target_triple.startswith("x86_64-") and cpu_instr == "RDSEED"
+    elif cpu_arch == "x86":
+        arch_triple_ok = target_triple.startswith(("i686-", "i586-", "x86-")) and cpu_instr == "RDSEED"
+    elif cpu_arch == "aarch64":
+        arch_triple_ok = target_triple.startswith("aarch64-") and cpu_instr == "RNDRRS"
+    elif cpu_arch == "wasm32":
+        arch_triple_ok = target_triple.startswith("wasm32-") and cpu_instr == "NONE"
+    else:
+        arch_triple_ok = False
+    if not arch_triple_ok:
+        raise CompatibilityRunnerError(
+            f"host report `cpu` ({cpu_arch!r}/{cpu_instr!r}) disagrees with `toolchain.target_triple` ({target_triple!r})"
+        )
+
+    if cpu_arch != "wasm32":
+        if os_system == "Linux":
+            os_triple_ok = "-linux" in target_triple or "-android" in target_triple
+        elif os_system == "Darwin":
+            os_triple_ok = "-apple-darwin" in target_triple
+        elif os_system == "Windows":
+            os_triple_ok = "-windows" in target_triple
+        else:
+            raise CompatibilityRunnerError(
+                f"unsupported host report `os.system` {os_system!r} for toolchain {target_triple!r}"
+            )
+        if not os_triple_ok:
+            raise CompatibilityRunnerError(
+                f"host report `os.system` ({os_system!r}) disagrees with `toolchain.target_triple` ({target_triple!r})"
+            )
+
+    tid_low = target_id.lower()
+    tid_words = set(re.split(r"[^a-z0-9]+", tid_low))
+    mismatch = False
+    if "linux" in tid_words and os_system != "Linux":
+        mismatch = True
+    if ("macos" in tid_words or "darwin" in tid_words) and os_system != "Darwin":
+        mismatch = True
+    if ("windows" in tid_words or "msvc" in tid_words) and os_system != "Windows":
+        mismatch = True
+    if ("x86_64" in tid_low or "amd64" in tid_words) and (
+        cpu_arch != "x86_64" or cpu_instr != "RDSEED"
+    ):
+        mismatch = True
+    if ("arm64" in tid_words or "aarch64" in tid_words) and (
+        cpu_arch != "aarch64" or cpu_instr != "RNDRRS"
+    ):
+        mismatch = True
+    if ("wasm32" in tid_words or "wasi" in tid_words) and (
+        cpu_arch != "wasm32" or cpu_instr != "NONE"
+    ):
+        mismatch = True
+    if mismatch:
+        raise CompatibilityRunnerError(
+            f"host report target_id {target_id!r} disagrees with "
+            f"os={os_system!r}, arch={cpu_arch!r}, instruction={cpu_instr!r}, toolchain={target_triple!r}"
+        )
+
+
+def validate_host_report(
+    report: dict[str, Any],
+    *,
+    allow_synthesized_missing: bool = False,
+) -> None:
     _audit_json_keys_recursive(report, context="host_report")
     if set(report.keys()) != EXPECTED_HOST_REPORT_KEYS:
         unknown = sorted(set(report.keys()) - EXPECTED_HOST_REPORT_KEYS)
@@ -666,7 +734,7 @@ def validate_host_report(report: dict[str, Any]) -> None:
     if _require_nonneg_int(report, "configured_min_entropy_mbit_per_sample") != EXPECTED_DEFAULT_MBIT:
         raise CompatibilityRunnerError("unexpected configured_min_entropy_mbit_per_sample")
 
-    _require_nonempty_str(report, "target_id")
+    target_id = _require_nonempty_str(report, "target_id")
     _require_nonempty_str(report, "timestamp_utc")
     run_url = report.get("github_run_url")
     if run_url is not None and (
@@ -679,7 +747,7 @@ def validate_host_report(report: dict[str, Any]) -> None:
     os_meta = report.get("os")
     if not isinstance(os_meta, dict) or set(os_meta.keys()) != EXPECTED_OS_KEYS:
         raise CompatibilityRunnerError(f"invalid host report `os` object: {os_meta!r}")
-    _require_nonempty_str(os_meta, "system")
+    os_system = _require_nonempty_str(os_meta, "system")
     _require_nonempty_str(os_meta, "kernel_release")
     _require_nonempty_str(os_meta, "summary")
     ps = os_meta.get("page_size_bytes")
@@ -709,6 +777,7 @@ def validate_host_report(report: dict[str, Any]) -> None:
         raise CompatibilityRunnerError(f"invalid host report `toolchain` object: {tc_meta!r}")
     for tc_key in EXPECTED_TOOLCHAIN_KEYS:
         _require_nonempty_str(tc_meta, tc_key)
+    target_triple = tc_meta["target_triple"]
 
     classification = _require_nonempty_str(report, "classification")
     if classification not in VALID_CLASSIFICATIONS:
@@ -718,10 +787,31 @@ def validate_host_report(report: dict[str, Any]) -> None:
         raise CompatibilityRunnerError("host report compatibility_evidence mismatch")
 
     profiles = report.get("profile_results")
-    if classification == "RUNNER_ALLOCATION_FAILURE":
-        if profiles != []:
-            raise CompatibilityRunnerError("RUNNER_ALLOCATION_FAILURE must have empty profile_results")
+    if allow_synthesized_missing:
+        if (
+            classification not in {"RUNNER_ALLOCATION_FAILURE", "FAIL"}
+            or compat_ev
+            or profiles != []
+            or os_system not in {"unallocated", "missing_report"}
+            or cpu_arch != "unknown"
+            or cpu_instr != "NONE"
+            or target_triple != "n/a"
+        ):
+            raise CompatibilityRunnerError("invalid synthesized missing/unallocated host report")
         return
+
+    if classification not in VALID_PROBE_CLASSIFICATIONS:
+        raise CompatibilityRunnerError(
+            f"per-host report file cannot declare synthesized classification {classification!r}"
+        )
+
+    _validate_platform_and_target_coherence(
+        target_id=target_id,
+        os_system=os_system,
+        cpu_arch=cpu_arch,
+        cpu_instr=cpu_instr,
+        target_triple=target_triple,
+    )
 
     if not isinstance(profiles, list) or not profiles:
         raise CompatibilityRunnerError("host report must contain non-empty profile_results")
@@ -785,11 +875,12 @@ def render_host_markdown(report: dict[str, Any]) -> str:
         ]
     )
     for p in report["profile_results"]:
+        quorum_cell = "skipped" if p["classification"] == "SKIPPED" else str(p["default_rbg_quorum_ok"]).lower()
         lines.append(
             f"| `{p['build_profile']}` | `{p['classification']}` | `{str(p['probe_is_available']).lower()}` | "
             f"`{p['read_8b_ok']} / {p['read_8b_underflow_err']}` (of `{p['bounded_attempts']}`) | "
             f"`{p['read_16b_outcome']}` | `{p['read_15b_unaligned_outcome']}` | "
-            f"`{p['monitored_startup_outcome']}` | `{str(p['default_rbg_quorum_ok']).lower()}` |"
+            f"`{p['monitored_startup_outcome']}` | `{quorum_cell}` |"
         )
     lines.append("")
     md = "\n".join(lines)
@@ -1012,38 +1103,12 @@ def summarize_matrix_reports(
                     "llvm_version": "n/a",
                     "target_triple": "n/a",
                 },
-                "profile_results": [] if unallocated else [
-                    {
-                        "schema_version": 1,
-                        "issue": "#24",
-                        "assurance_scope": EXPECTED_ASSURANCE_SCOPE,
-                        "entropy_credit_inferred": False,
-                        "configured_min_entropy_mbit_per_sample": EXPECTED_DEFAULT_MBIT,
-                        "arch": "unknown",
-                        "requested_instruction": "auto",
-                        "arch_instruction": "NONE",
-                        "feature_flag_name": "none",
-                        "feature_advertised": False,
-                        "build_profile": "release",
-                        "probe_is_available": False,
-                        "bounded_attempts": 1,
-                        "read_8b_ok": 0,
-                        "read_8b_underflow_err": 0,
-                        "read_16b_outcome": "missing_report",
-                        "read_15b_unaligned_outcome": "missing_report",
-                        "monitored_startup_outcome": "missing_report",
-                        "default_rbg_quorum_ok": False,
-                        "contract_checks_passed": False,
-                        "contract_violations": ["missing_target_report_after_runner_execution"],
-                        "classification": "FAIL",
-                        "compatibility_evidence": False,
-                    }
-                ],
+                "profile_results": [],
                 "classification": cls,
                 "compatibility_evidence": False,
             }
         )
-        validate_host_report(entries[-1])
+        validate_host_report(entries[-1], allow_synthesized_missing=True)
 
     rdseed_passed = any(
         e["classification"] == "PASS" and e["cpu"]["arch_instruction"] == "RDSEED" for e in entries
@@ -1232,7 +1297,34 @@ def _expect_runner_error(fn: Any, substr: str, label: str) -> None:
     raise RuntimeError(f"self-test {label!r} unexpectedly succeeded (expected {substr!r})")
 
 
-def run_self_tests() -> int:
+@contextlib.contextmanager
+def _isolated_github_env() -> Any:
+    keys = (
+        "GITHUB_STEP_SUMMARY",
+        "GITHUB_SHA",
+        "GITHUB_RUN_ID",
+        "GITHUB_REPOSITORY",
+        "GITHUB_SERVER_URL",
+    )
+    saved = {k: os.environ.get(k) for k in keys}
+    try:
+        for k in keys:
+            os.environ.pop(k, None)
+        yield
+    finally:
+        for k, val in saved.items():
+            if val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = val
+
+
+def run_self_tests(*, _depth: int = 0) -> int:
+    with _isolated_github_env():
+        return _run_self_tests_inner(_depth=_depth)
+
+
+def _run_self_tests_inner(*, _depth: int = 0) -> int:
     checks = 0
     syn_sha = "a9ba42d832a81238511266c1474cf6813e48d7ef"
 
@@ -1288,6 +1380,7 @@ def run_self_tests() -> int:
         out_16b="skipped",
         out_15b="skipped",
         out_mon="skipped",
+        quorum_ok=False,
         classification="SKIPPED",
     )
     validate_probe_payload(p_skip)
@@ -1619,7 +1712,7 @@ def run_self_tests() -> int:
         )
         mismatched_cpu_rep = dict(
             rep_x86,
-            cpu=dict(rep_x86["cpu"], arch_instruction="RNDRRS"),
+            cpu=dict(rep_x86["cpu"], feature_advertised=False),
         )
         _expect_runner_error(
             lambda: validate_host_report(mismatched_cpu_rep),
@@ -1647,7 +1740,8 @@ def run_self_tests() -> int:
             "reject_unrequested_target_report",
         )
 
-        # FAIL host report in `--run` still writes report.json and summary.md before returning exit code 1
+        # FAIL host report in `--run` still writes report.json and summary.md before returning exit code 1,
+        # and `--self-test` NEVER contaminates a caller's `GITHUB_STEP_SUMMARY` file.
         fail_host_rep = dict(
             rep_x86,
             profile_results=[p_fail],
@@ -1656,8 +1750,10 @@ def run_self_tests() -> int:
         )
         out_json = tdir / "fail_out" / "report.json"
         out_md = tdir / "fail_out" / "summary.md"
+        isolated_step_md = tdir / "fail_out" / "isolated_step_summary.md"
         orig_run_host = globals()["run_host_probe"]
         globals()["run_host_probe"] = lambda *_a, **_kw: fail_host_rep
+        os.environ["GITHUB_STEP_SUMMARY"] = str(isolated_step_md)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 rc = main(
@@ -1672,22 +1768,97 @@ def run_self_tests() -> int:
                     ]
                 )
         finally:
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
             globals()["run_host_probe"] = orig_run_host
-        if rc != 1 or not out_json.is_file() or not out_md.is_file():
-            raise RuntimeError(f"expected FAIL --run to write artifacts and exit 1 (rc={rc})")
+        if rc != 1 or not out_json.is_file() or not out_md.is_file() or not isolated_step_md.is_file():
+            raise RuntimeError(f"expected FAIL --run to write artifacts/step-summary and exit 1 (rc={rc})")
         saved_fail = json.loads(out_json.read_text(encoding="utf-8"))
         if saved_fail["classification"] != "FAIL" or saved_fail["profile_results"][0]["contract_violations"] != [
             "read_16b_error_buffer_not_zeroized"
         ]:
             raise RuntimeError(f"unexpected saved FAIL report: {saved_fail!r}")
+
+        if _depth == 0:
+            caller_summary_sentinel = tdir / "caller_github_step_summary.md"
+            os.environ["GITHUB_STEP_SUMMARY"] = str(caller_summary_sentinel)
+            orig_selftest = globals()["run_self_tests"]
+            globals()["run_self_tests"] = lambda: orig_selftest(_depth=1)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    st_rc = main(["--self-test"])
+            finally:
+                globals()["run_self_tests"] = orig_selftest
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            if st_rc != 0 or caller_summary_sentinel.exists():
+                raise RuntimeError(
+                    "expected `--self-test` to leave caller GITHUB_STEP_SUMMARY completely untouched"
+                )
+
+        # Reject target_id / OS / CPU / toolchain misattribution (e.g. RDSEED report assigned to linux-arm64
+        # or paired with an aarch64-apple-darwin toolchain or Darwin OS)
+        for mis_label, mis_rep, expected_err in (
+            (
+                "rdseed_under_linux_arm64_target_id",
+                dict(rep_x86, target_id="linux-arm64"),
+                "disagrees with",
+            ),
+            (
+                "x86_cpu_with_arm64_toolchain",
+                dict(
+                    rep_x86,
+                    target_id="local-host",
+                    toolchain=dict(rep_x86["toolchain"], target_triple="aarch64-apple-darwin"),
+                ),
+                "disagrees with `toolchain.target_triple`",
+            ),
+            (
+                "linux_os_with_darwin_toolchain",
+                dict(
+                    rep_x86,
+                    target_id="local-host",
+                    toolchain=dict(rep_x86["toolchain"], target_triple="x86_64-apple-darwin"),
+                ),
+                "disagrees with `toolchain.target_triple`",
+            ),
+            (
+                "darwin_os_under_linux_x86_64_target_id",
+                dict(
+                    rep_x86,
+                    os=dict(rep_x86["os"], system="Darwin"),
+                    toolchain=dict(rep_x86["toolchain"], target_triple="x86_64-apple-darwin"),
+                ),
+                "target_id 'linux-x86_64' disagrees with",
+            ),
+            (
+                "forged_runner_allocation_failure_on_disk",
+                dict(
+                    rep_x86,
+                    profile_results=[],
+                    classification="RUNNER_ALLOCATION_FAILURE",
+                    compatibility_evidence=False,
+                ),
+                "cannot declare synthesized classification",
+            ),
+        ):
+            _expect_runner_error(
+                lambda mr=mis_rep: validate_host_report(mr),
+                expected_err,
+                mis_label,
+            )
     checks += 1
 
-    # 7. Reject invalid SKIPPED (matching arch), invalid UNSUPPORTED (positive read), and unknown keys
+    # 7. Reject invalid SKIPPED (matching arch or quorum_ok=True), invalid UNSUPPORTED, and unknown keys
     bad_skip = dict(p_skip, requested_instruction="RDSEED")
     _expect_runner_error(
         lambda: validate_probe_payload(bad_skip),
         "inconsistent SKIPPED",
         "reject_matching_arch_skipped",
+    )
+    bad_skip_quorum = dict(p_skip, default_rbg_quorum_ok=True)
+    _expect_runner_error(
+        lambda: validate_probe_payload(bad_skip_quorum),
+        "inconsistent SKIPPED",
+        "reject_skipped_with_quorum_true",
     )
     bad_unsup = dict(p_unsup, read_8b_ok=1, read_8b_underflow_err=15)
     _expect_runner_error(

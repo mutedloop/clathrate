@@ -407,20 +407,21 @@ fn verify_live_default_rbg_quorum() -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn evaluate_compatibility<S, FNew, FAvail, FBackoff>(
+fn evaluate_compatibility<S, FNew, FAvail, FBackoff, FQuorum>(
     cap: ArchCapability,
     requested: RequestedInstruction,
     bounded_attempts: u32,
     mut make_source: FNew,
     mut probe_available: FAvail,
     mut on_underflow_backoff: FBackoff,
-    default_rbg_quorum_ok: bool,
+    mut verify_quorum: FQuorum,
 ) -> ProbeReport
 where
     S: EntropySource,
     FNew: FnMut() -> S,
     FAvail: FnMut() -> bool,
     FBackoff: FnMut(u32),
+    FQuorum: FnMut() -> bool,
 {
     let mut src = make_source();
     let expected_id = src.id();
@@ -462,6 +463,8 @@ where
     };
 
     if !arch_matches_request {
+        // Short-circuit before invoking `probe_available()` or `verify_quorum()` so skipped
+        // targets never touch live hardware TRNG instructions or instantiate `ClathrateRbg256`.
         let classification = if violations.is_empty() {
             Classification::Skipped
         } else {
@@ -482,12 +485,13 @@ where
             read_16b_outcome: "skipped",
             read_15b_unaligned_outcome: "skipped",
             monitored_startup_outcome: "skipped",
-            default_rbg_quorum_ok,
+            default_rbg_quorum_ok: false,
             contract_violations: violations,
             classification,
         };
     }
 
+    let default_rbg_quorum_ok = verify_quorum();
     let probe_ok = probe_available();
     let mut read_8b_ok = 0u32;
     let mut read_8b_underflow_err = 0u32;
@@ -749,6 +753,7 @@ struct MockHwRngSource {
     forget_error_zeroize: bool,
     clobber_unaligned_tail: bool,
     wrong_ok_len: Option<usize>,
+    panic_on_word_read: bool,
 }
 
 impl Default for MockHwRngSource {
@@ -762,6 +767,7 @@ impl Default for MockHwRngSource {
             forget_error_zeroize: false,
             clobber_unaligned_tail: false,
             wrong_ok_len: None,
+            panic_on_word_read: false,
         }
     }
 }
@@ -792,6 +798,10 @@ impl EntropySource for MockHwRngSource {
         if aligned == 0 {
             return Err(SourceReadError);
         }
+        assert!(
+            !self.panic_on_word_read,
+            "SKIPPED path must never execute >=8-byte hardware word reads"
+        );
         if let Some(bad_len) = self.wrong_ok_len {
             return Ok(bad_len);
         }
@@ -865,7 +875,7 @@ fn deterministic_classification_and_contract_matrix() {
             MockHwRngSource::default,
             || true,
             |_| {},
-            true,
+            || true,
         );
         assert_eq!(rep.classification, Classification::Pass);
         assert!(rep.classification.is_positive_compatibility_evidence());
@@ -892,7 +902,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || false,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_recover.classification, Classification::Pass);
     assert!(!rep_recover.probe_is_available);
@@ -911,7 +921,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || true,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_burst_deplete.classification, Classification::Pass);
     assert_eq!(rep_burst_deplete.read_8b_ok, 2);
@@ -938,7 +948,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || false,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_inconc.classification, Classification::Inconclusive);
     assert!(
@@ -961,7 +971,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || false,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_unsup.classification, Classification::Unsupported);
     assert!(
@@ -975,16 +985,28 @@ fn deterministic_classification_and_contract_matrix() {
     );
     assert!(rep_unsup.contract_violations.is_empty());
 
-    // 6. SKIPPED when requested instruction targets a different architecture or non-HW arch.
+    // 6. SKIPPED when requested instruction targets a different architecture or non-HW arch:
+    //    must NEVER invoke `probe_available`, `verify_quorum`, or >=8-byte word reads.
     for (cap, req) in [
         (x86_adv, RequestedInstruction::Rndrrs),
         (arm_adv, RequestedInstruction::Rdseed),
         (wasm_none, RequestedInstruction::Auto),
     ] {
-        let rep_skip =
-            evaluate_compatibility(cap, req, 8, MockHwRngSource::default, || true, |_| {}, true);
+        let rep_skip = evaluate_compatibility(
+            cap,
+            req,
+            8,
+            || MockHwRngSource {
+                panic_on_word_read: true,
+                ..MockHwRngSource::default()
+            },
+            || panic!("probe_available must not be invoked on SKIPPED"),
+            |_| panic!("backoff must not be invoked on SKIPPED"),
+            || panic!("verify_quorum must not be invoked on SKIPPED"),
+        );
         assert_eq!(rep_skip.classification, Classification::Skipped);
         assert!(!rep_skip.classification.is_positive_compatibility_evidence());
+        assert!(!rep_skip.default_rbg_quorum_ok);
         assert_eq!(rep_skip.read_16b_outcome, "skipped");
     }
 
@@ -1001,7 +1023,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || false,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_no_zero.classification, Classification::Fail);
     assert!(
@@ -1021,7 +1043,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || true,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_tail.classification, Classification::Fail);
     assert!(
@@ -1041,7 +1063,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || true,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_spurious_avail.classification, Classification::Fail);
     assert!(
@@ -1061,7 +1083,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || true,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_bad_len.classification, Classification::Fail);
 
@@ -1075,7 +1097,7 @@ fn deterministic_classification_and_contract_matrix() {
         },
         || true,
         |_| {},
-        true,
+        || true,
     );
     assert_eq!(rep_stuck.classification, Classification::Fail);
     assert_eq!(
@@ -1123,7 +1145,6 @@ fn live_host_hw_rng_compatibility_probe() {
         return;
     }
 
-    let quorum_ok = verify_live_default_rbg_quorum();
     let report = evaluate_compatibility(
         cap,
         requested,
@@ -1137,7 +1158,7 @@ fn live_host_hw_rng_compatibility_probe() {
                 thread::yield_now();
             }
         },
-        quorum_ok,
+        verify_live_default_rbg_quorum,
     );
 
     let json_line = report.to_json_line();
