@@ -9,7 +9,10 @@
   [`.github/workflows/hardware-rng.yml`](.github/workflows/hardware-rng.yml),
   distinguishing `PASS`, `UNSUPPORTED`, `INCONCLUSIVE`, `SKIPPED`,
   `RUNNER_ALLOCATION_FAILURE`, and `FAIL` while emitting zero raw random output
-  and inferring no additional entropy credit (`#24`).
+  and inferring no additional entropy credit; verified `x86_64 RDSEED` `PASS`
+  across Linux (`AMD EPYC 7763`), Windows Server 2025 (`AMD64 Family 25`), and
+  macOS (`Intel Core i7-8700B`) plus `ARM64` `UNSUPPORTED` negative-path
+  contracts on Linux (`ARM Neoverse N2`) and Apple M3 Pro (`#24`).
 - Added automated Cargo advisory, SPDX license, registry-source, and pinned C
   `leancrypto` provenance checks across both `Cargo.lock` (`66` crates) and
   `fuzz/Cargo.lock` (`13` crates) via [`deny.toml`](deny.toml),
