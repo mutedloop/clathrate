@@ -18,7 +18,9 @@ The Sprint 1–Sprint 8 reports ([`ASSURANCE_ROADMAP.md`](../ASSURANCE_ROADMAP.m
 and [`AUDIT_PACKAGE_S8.md`](../AUDIT_PACKAGE_S8.md)) are **frozen historical records** of the
 initial `v0.1.0` local assurance campaign on Apple Silicon (`Mac15,6`, `aarch64-apple-darwin`).
 They are SHA-256-pinned in [`S8.sha256`](S8.sha256) and enforced by
-[`s8_audit_verifier.py`](../../tools/s8_audit_verifier.py) (`43` positive/negative regressions)
+[`s8_audit_verifier.py`](../../tools/s8_audit_verifier.py) (`43` positive/negative regressions,
+with any reviewed GitHub Markdown/MathML escape fixes explicitly pinned in
+`DOCUMENTED_SOURCE_PINS` while [`S8.sha256`](S8.sha256) preserves the original S8 digests)
 so historical findings are never retroactively edited.
 
 This document reconciles what has been verified on `main` **after** S8 (`#4`, `#5`, `#6`, `#7`,

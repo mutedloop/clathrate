@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed GitHub Markdown table-pipe and MathML backslash-unescape rendering quirks
+  in [`docs/CONFORMANCE_S2_REPORT.md`](docs/CONFORMANCE_S2_REPORT.md),
+  [`docs/MATH_VERIFICATION_S3_REPORT.md`](docs/MATH_VERIFICATION_S3_REPORT.md),
+  [`docs/ENTROPY_ASSESSMENT_S4_REPORT.md`](docs/ENTROPY_ASSESSMENT_S4_REPORT.md),
+  and [`docs/STATISTICAL_REGRESSION_S6_REPORT.md`](docs/STATISTICAL_REGRESSION_S6_REPORT.md)
+  (updating their reviewed SHA-256 pins in [`docs/AUDIT_PACKAGE_S8.md`](docs/AUDIT_PACKAGE_S8.md)
+  and [`tools/s8_audit_verifier.py`](tools/s8_audit_verifier.py) while keeping
+  [`docs/assurance/S8.sha256`](docs/assurance/S8.sha256) and all historical
+  findings untouched).
 - Added opt-in native `RDSEED` (`x86_64`) and `FEAT_RNG` / `RNDRRS` (`ARM64`)
   hardware compatibility tests and sanitized reporting via
   [`clathrate-sys/tests/hardware_rng_compatibility.rs`](clathrate-sys/tests/hardware_rng_compatibility.rs),

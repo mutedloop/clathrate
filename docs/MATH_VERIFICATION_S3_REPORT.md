@@ -52,7 +52,7 @@ On the Sprint 1–3 local MacBook baseline (`aarch64-apple-darwin`, `rustc 1.100
   2. **Where `Kani` is justified in CI / external qualification**: Bounded symbolic harnesses
      for slice/pointer index safety in `KeccakSponge`, `MonitoredSource::pull_and_validate_once`,
      and `SecurePageBox` (`clathrate-sys`, Sprint 5).
-  3. **Where `Lean 4` / `Verus` is justified**: Mechanizing the arbitrary-width ($w \in \{32, 64\}$)
+  3. **Where `Lean 4` / `Verus` is justified**: Mechanizing the arbitrary-width ($w \in \lbrace 32, 64 \rbrace$)
      Euclidean number-theory step of Lemire's bijection (`w = 8, 12` are exhaustively checked
      here) and the `w_j <= W_PEAK` unimodal induction for arbitrary $W$.
   4. **Where `TLA+` / `Loom` is justified**: Multi-threaded shard acquisition, fork-epoch

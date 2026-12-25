@@ -737,5 +737,7 @@ validation pathway with an accredited laboratory before committing to that track
     * Added `3` dedicated `S8-R4` negative regressions (`32/32` `--self-test` cases; `3/3` isolated CLI
       cases rejected fail-closed) and pinned finalized [`SECURITY_CLAIMS_REGISTER.md`](./SECURITY_CLAIMS_REGISTER.md)
       (`b54f4830e4c1c6ed880f9f7ec3f1d318a4b8bf9d963efed50ad1ca615f436333`) and
-      [`AUDIT_PACKAGE_S8.md`](./AUDIT_PACKAGE_S8.md) (`447d2b5f9c2d519477d16d0eec6a286cc5ce88dab15470779f109c2465eb806b`).
+      [`AUDIT_PACKAGE_S8.md`](./AUDIT_PACKAGE_S8.md) (`447d2b5f9c2d519477d16d0eec6a286cc5ce88dab15470779f109c2465eb806b`;
+      post-S8 GitHub Markdown/MathML escape revision `36d897da7ded4b0738051b86c815696a1c46777d6b1a818b04145a10d7c937cf`
+      with historical S8 digests preserved in [`S8.sha256`](./assurance/S8.sha256)).
   - Local S1–S8 assurance roadmap signed off; external gates `RB-01`–`RB-05` remain open.

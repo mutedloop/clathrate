@@ -62,7 +62,9 @@ No live OS or hardware entropy is used. Under `S6-v2.0`, every candidate stream 
 bytes by concatenating 64-byte `SHA3-512` blocks (`idx = 0, 1, ...`) and truncating to target
 seed length (`48` B init / `32` B reseed for `Xdrbg256`; `96` B init / `64` B reseed for `Xdrbg512`):
 
-$$\text{block}_{\text{idx}} = \text{SHA3-512}\big(\texttt{"CLATHRATE-S6-KDF-v2:"} \;\|\; \text{le64}(|\text{label}|) \;\|\; \text{label} \;\|\; \text{le64}(\text{epoch}) \;\|\; \text{le32}(\text{idx})\big)$$
+```math
+\text{block}_{\text{idx}} = \text{SHA3-512}\big(\texttt{"CLATHRATE-S6-KDF-v2:"} \;\Vert\; \text{le64}(\lvert\text{label}\rvert) \;\Vert\; \text{label} \;\Vert\; \text{le64}(\text{epoch}) \;\Vert\; \text{le32}(\text{idx})\big)
+```
 
 where `label = "CLATHRATE-S6-PUBLIC-SEED-v2:{variant}:{mode}:{rep}"`, `epoch = 0` at
 `instantiate`, and `epoch = 1, 2, ...` on every `1,024`th `generate` call in
