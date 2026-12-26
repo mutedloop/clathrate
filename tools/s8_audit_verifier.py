@@ -199,7 +199,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/fuzz_targets/xdrbg_single_chunk.rs": "5752e0251f051e955b2b90748506324e620182820613acf93c857d168e5c6d87",
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
-    "tools/browser_wasm_runner.py": "20c0c5456abdce85cc97317e0f4df3b99aeebbb1bd431eced292d3c6782215b2",
+    "tools/browser_wasm_runner.py": "53916b31da35dde1846f0360605db2f0df724fead3f09ee466441fa4ff1ccc82",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
     "tools/dependency_policy_audit.py": "3abe2992728e0246ed5700ad2796e3ff4035e6f7dd157ad7b3ce514b7c4d1d88",
     "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",

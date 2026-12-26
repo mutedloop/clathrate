@@ -44,7 +44,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 import urllib.request
 
 
@@ -64,6 +64,17 @@ PINNED_PLAYWRIGHT_INDEX_JS_SHA256 = (
     "a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b"
 )
 EXPECTED_CHROMIUM_HEADLESS_SHELL_REVISION = "1260"
+CHROMIUM_VERSION = "161.0.8219.4"
+# chrome-for-testing-public/161.0.8219.4/<platform>/chrome-headless-shell-<platform>.zip
+CHROMIUM_SHA256 = {
+    ("Linux", "x86_64"): "f97d08df3502f909fdcaec1d608ae12b3e0e9b461aa9414e6335a43aa1c764ad",
+    ("Linux", "aarch64"): "bbef7a14b8e220df7948bbb6679dce49d0471b578047e12dde729b6fdb2c5300",
+    ("Darwin", "arm64"): "b2385885acf7cf1ce8623b8e47eb8512b148a5ba48faa821f2da0bbaad70fb3b",
+    ("Darwin", "x86_64"): "43260cfe924731b8fd44c20fb51ce3e7c4556026a5d506873082b20e9b70dab3",
+    ("Windows", "x86_64"): "d5bdc79c2460b0b3019e206886dee7a8ae7a42f89121d0bc0a26579642ecd5bc",
+}
+# Sorted JSON map of package-relative POSIX paths to SHA-256, derived from the pinned npm tarball.
+PLAYWRIGHT_TREE_SHA256 = "e1b5796b1f069e4ae8378e9eb3263d24923ac6293287bb608ec04e623ab66540"
 
 TARGET_TRIPLE = "wasm32-unknown-unknown"
 TEST_PACKAGE = "clathrate-ffi"
@@ -122,7 +133,6 @@ RAW_HEX_SECRET_RE = re.compile(r"[0-9a-fA-F]{32,}")
 BYTE_ARRAY_SECRET_RE = re.compile(
     r"\[\s*(?:0x[0-9a-fA-F]+|\d+)(?:\s*,\s*(?:0x[0-9a-fA-F]+|\d+)){7,}\s*\]"
 )
-SAFE_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,4}$")
 V8_EXACT_ABORT_INNER_FRAME_RE = re.compile(
     r"^(?:abort|std\[[0-9a-f]+\]::process::abort|"
     r"std\[[0-9a-f]+\]::sys::pal::[A-Za-z0-9_]+::abort_internal|"
@@ -132,12 +142,7 @@ V8_EXACT_ABORT_INNER_FRAME_RE = re.compile(
 # Self-contained Node Playwright driver script.
 # Emits ONLY structured integer/boolean status fields on a single `CLATHRATE_BROWSER_WASM_REPORT`
 # line — never raw random bytes, slices, console arguments, or arbitrary exception messages.
-NODE_PLAYWRIGHT_HARNESS_JS = r"""
-"use strict";
-const fs = require("fs");
-const http = require("http");
-const path = require("path");
-
+V8_STACK_PARSER_JS = r"""
 const V8_WASM_FRAME_RE =
   /^\s*at\s+\S+\.wasm\.(.+?)\s+\(http:\/\/127\.0\.0\.1:\d+\/[^()]+\.wasm:wasm-function\[\d+\]:0x[0-9a-fA-F]+\)\s*$/;
 
@@ -159,6 +164,12 @@ function analyzeV8WasmStack(stackText) {
     mentions_panic: mentionsPanic,
   };
 }
+
+"""
+NODE_PLAYWRIGHT_HARNESS_JS = '"use strict";\n' + V8_STACK_PARSER_JS + r"""
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
 
 function createStaticServer(rootDir) {
   const stats = { wasm_200: 0, js_200: 0, html_200: 0, status_404: 0, other_errors: 0 };
@@ -233,7 +244,11 @@ async function withIsolatedPage(browser, baseUrl, initScriptFn, runFn) {
     });
     const resp = await page.goto(baseUrl, { waitUntil: "load", timeout: 15000 });
     const navOk = Boolean(resp && resp.status() === 200);
-    const body = await runFn(page);
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("scenario timeout")), 30000);
+    });
+    const body = await Promise.race([runFn(page), deadline]).finally(() => clearTimeout(timer));
     return {
       nav_ok: navOk,
       page_errors: pageErrors,
@@ -787,6 +802,10 @@ async function runStandaloneCdylibAndNegativeLoadProbe(browser, cdylibCfg) {
   });
   try {
     const browserVersion = browser.version();
+    if (browserVersion !== cfg.browser_version) {
+      process.exitCode = 2;
+      return;
+    }
     const legsOut = [];
     for (const leg of cfg.legs) {
       const legRes = await runSingleBindgenLeg(browser, leg);
@@ -824,7 +843,7 @@ class BrowserWasmRunnerError(RuntimeError):
         self.detail = detail
 
 
-def _fail(category: str, detail: str) -> None:
+def _fail(category: str, detail: str) -> NoReturn:
     raise BrowserWasmRunnerError(category, detail)
 
 
@@ -910,7 +929,12 @@ def run_verified_executable(
                 "PINNED_FILE_SHA256_MISMATCH",
                 f"SHA-256 mismatch for {resolved_file.name}: expected {pinned_sha}, got {got_sha}.",
             )
-    return subprocess.run([str(resolved_exe), *args], cwd=cwd, env=env, capture_output=True, text=True)
+    try:
+        return subprocess.run(
+            [str(resolved_exe), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        _fail("PROCESS_TIMEOUT", "Browser tooling exceeded the 300-second deadline.")
 
 
 def ensure_pinned_wasm_bindgen(
@@ -1025,6 +1049,17 @@ def resolve_verified_node(
     return (resolved, _sha256_file(resolved))
 
 
+def _verify_playwright_tree(pkg_dir: Path) -> None:
+    files = {}
+    for entry in pkg_dir.rglob("*"):
+        if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+            _fail("PINNED_FILE_SHA256_MISMATCH", "Unexpected Playwright package entry.")
+        if entry.is_file():
+            files[entry.relative_to(pkg_dir).as_posix()] = _sha256_file(entry)
+    if _sha256_bytes(json.dumps(files, sort_keys=True).encode()) != PLAYWRIGHT_TREE_SHA256:
+        _fail("PINNED_FILE_SHA256_MISMATCH", "Playwright package differs from the pinned archive.")
+
+
 def ensure_pinned_playwright_core(repo_root: Path) -> tuple[Path, Path, Path]:
     cache_dir = (repo_root / "target" / "playwright-cache" / PINNED_PLAYWRIGHT_CORE_VERSION).resolve(strict=False)
     pkg_dir = (cache_dir / "package").resolve(strict=False)
@@ -1032,7 +1067,7 @@ def ensure_pinned_playwright_core(repo_root: Path) -> tuple[Path, Path, Path]:
     index_js = (pkg_dir / "index.js").resolve(strict=False)
     browsers_json = (pkg_dir / "browsers.json").resolve(strict=False)
 
-    if not (cli_js.is_file() and index_js.is_file() and browsers_json.is_file()):
+    if not pkg_dir.exists():
         cache_dir.mkdir(parents=True, exist_ok=True)
         tgz_path = cache_dir / f"playwright-core-{PINNED_PLAYWRIGHT_CORE_VERSION}.tgz"
         try:
@@ -1049,6 +1084,7 @@ def ensure_pinned_playwright_core(repo_root: Path) -> tuple[Path, Path, Path]:
         tgz_path.write_bytes(payload)
         extract_tar_gz_safely(tgz_path, cache_dir)
 
+    _verify_playwright_tree(pkg_dir)
     if _sha256_file(cli_js) != PINNED_PLAYWRIGHT_CLI_JS_SHA256:
         _fail("PINNED_FILE_SHA256_MISMATCH", "playwright-core cli.js SHA-256 mismatch.")
     if _sha256_file(index_js) != PINNED_PLAYWRIGHT_INDEX_JS_SHA256:
@@ -1094,6 +1130,9 @@ def ensure_chromium_executable(
             )
         return (resolved, req_sha)
 
+    expected_sha = CHROMIUM_SHA256.get(_normalize_host_key(platform.system(), platform.machine()))
+    if expected_sha is None:
+        _fail("UNSUPPORTED_CHROMIUM_HOST", "Supply --chromium-bin and --chromium-sha256 on this host.")
     browsers_dir = (repo_root / "target" / "playwright-browsers").resolve(strict=False)
     browsers_dir.mkdir(parents=True, exist_ok=True)
     pw_env = dict(os.environ)
@@ -1140,7 +1179,9 @@ def ensure_chromium_executable(
     if exe_path is None:
         _fail("MISSING_CHROMIUM_BINARY", "Playwright chromium-headless-shell executable missing under target/playwright-browsers.")
 
-    return (exe_path, _sha256_file(exe_path))
+    if _sha256_file(exe_path) != expected_sha:
+        _fail("EXECUTABLE_SHA256_MISMATCH", "Chromium does not match the pinned Chrome Headless Shell.")
+    return (exe_path, expected_sha)
 
 
 def resolve_confined_json_out(repo_root: Path, raw_path: str) -> Path:
@@ -1198,6 +1239,21 @@ def parse_cargo_wasm_artifact(jsonl_stdout: str, *, target_name: str, is_test: b
     return wasm_path
 
 
+def _matches(record: dict[str, Any], **fields: object) -> bool:
+    return all(type(record.get(key)) is type(value) and record[key] == value for key, value in fields.items())
+
+
+def _positive_count(value: object) -> bool:
+    return type(value) is int and 0 < value <= 2**53 - 1
+
+
+def _check_http(stats: object, pages: int, missing: int = 0) -> None:
+    if not isinstance(stats, dict) or not _matches(
+        stats, html_200=pages, js_200=pages, wasm_200=pages - missing, status_404=missing, other_errors=0
+    ):
+        _fail("BROWSER_WASM_LOAD_FAILURE", "HTTP counts do not match the expected browser scenarios.")
+
+
 def validate_v8_oqs_abort_trap(
     trap_obj: Any,
     *,
@@ -1208,12 +1264,11 @@ def validate_v8_oqs_abort_trap(
         _fail("TRAP_PROBE_DID_NOT_TRAP", "Trap probe record is not a JSON object.")
     if (
         trap_obj.get("nav_ok") is not True
-        or trap_obj.get("page_errors") != 0
-        or trap_obj.get("console_errors") != 0
+        or not _matches(trap_obj, page_errors=0, console_errors=0, status="PASS")
         or trap_obj.get("executed") is not True
     ):
         _fail("UNEXPECTED_BROWSER_RUNTIME_ERROR", "Trap probe page experienced navigation or uncaught console/page errors.")
-    if trap_obj.get("returned_unexpectedly") is True or trap_obj.get("trapped") is not True:
+    if trap_obj.get("returned_unexpectedly") is not False or trap_obj.get("trapped") is not True:
         _fail("TRAP_PROBE_DID_NOT_TRAP", "`clathrate_oqs_randombytes` returned instead of trapping.")
     if (
         trap_obj.get("is_wasm_runtime_error") is not True
@@ -1289,19 +1344,14 @@ def validate_browser_harness_output(
     raw_json = report_lines[0][len(HARNESS_MARKER) :].strip()
     try:
         report = json.loads(raw_json)
-    except json.JSONDecodeError as exc:
-        _fail("INVALID_BROWSER_REPORT_JSON", f"Malformed browser report JSON (pos={exc.pos}).")
+    except (ValueError, RecursionError):
+        _fail("INVALID_BROWSER_REPORT_JSON", "Malformed browser report JSON.")
 
     if not isinstance(report, dict):
         _fail("INVALID_BROWSER_REPORT_SCHEMA", "Browser report root must be a JSON object.")
 
-    browser_version = report.get("browser_version")
-    if (
-        report.get("schema_version") != 1
-        or report.get("issue") != 22
-        or report.get("browser_engine") != "chromium"
-        or not isinstance(browser_version, str)
-        or SAFE_VERSION_RE.fullmatch(browser_version) is None
+    if not _matches(
+        report, schema_version=1, issue=22, browser_engine="chromium", browser_version=CHROMIUM_VERSION
     ):
         _fail("INVALID_BROWSER_REPORT_SCHEMA", "Invalid browser report header or browser_version format.")
 
@@ -1318,16 +1368,7 @@ def validate_browser_harness_output(
         if leg.get("profile") != exp_profile or leg.get("rand_core_enabled") is not exp_rc:
             _fail("PROBE_ATTRIBUTED_CONFIG_MISMATCH", "Leg profile/rand_core metadata mismatch.")
 
-        http_stats = leg.get("http_stats")
-        if (
-            not isinstance(http_stats, dict)
-            or int(http_stats.get("wasm_200", 0)) < len(REQUIRED_SCENARIO_IDS)
-            or int(http_stats.get("js_200", 0)) < 1
-            or int(http_stats.get("html_200", 0)) < len(REQUIRED_SCENARIO_IDS)
-            or int(http_stats.get("status_404", -1)) != 0
-            or int(http_stats.get("other_errors", -1)) != 0
-        ):
-            _fail("BROWSER_WASM_LOAD_FAILURE", "Unexpected HTTP status counts while serving Wasm leg.")
+        _check_http(leg.get("http_stats"), len(REQUIRED_SCENARIO_IDS))
 
         scenarios = leg.get("scenarios")
         if not isinstance(scenarios, dict) or set(scenarios.keys()) != set(REQUIRED_SCENARIO_IDS):
@@ -1337,45 +1378,38 @@ def validate_browser_harness_output(
             sc = scenarios[sc_id]
             if not isinstance(sc, dict) or sc.get("executed") is not True:
                 _fail("MISSING_BROWSER_EXECUTION_EVIDENCE", f"Scenario {sc_id} did not execute.")
-            if sc.get("nav_ok") is not True or sc.get("page_errors") != 0 or sc.get("console_errors") != 0:
+            if not _matches(sc, nav_ok=True, page_errors=0, console_errors=0):
                 _fail("UNEXPECTED_BROWSER_RUNTIME_ERROR", f"Uncaught page/console/navigation error in {sc_id}.")
             if sc.get("status") != "PASS":
-                raw_rc = sc.get("suite_rc", sc.get("step_rc"))
-                safe_rc = raw_rc if type(raw_rc) is int else None
-                _fail("BROWSER_SCENARIO_FAILED", f"Scenario {sc_id} failed (rc={safe_rc}).")
+                _fail("BROWSER_SCENARIO_FAILED", f"Scenario {sc_id} failed.")
 
         healthy = scenarios["healthy_rust_and_c"]
         exp_prof_code = 2 if exp_profile == "release" else 1
         exp_rc_code = 1 if exp_rc else 0
         if (
-            healthy.get("start_marker") != 1
-            or healthy.get("profile_code") != exp_prof_code
-            or healthy.get("rand_core_code") != exp_rc_code
-            or healthy.get("suite_rc") != 0
-            or int(healthy.get("webcrypto_calls", 0)) <= 0
+            not _matches(healthy, start_marker=1, profile_code=exp_prof_code, rand_core_code=exp_rc_code, suite_rc=0)
+            or not _positive_count(healthy.get("webcrypto_calls"))
         ):
             _fail("PROBE_ATTRIBUTED_CONFIG_MISMATCH", "Healthy scenario build attribution or WebCrypto call count failed.")
 
         js_direct = scenarios["js_direct_linear_memory"]
-        if js_direct.get("step_rc") != 0 or js_direct.get("byte_lengths_verified") != EXPECTED_BYTE_LENGTHS:
+        if not _matches(js_direct, step_rc=0, byte_lengths_verified=EXPECTED_BYTE_LENGTHS) or not all(
+            type(n) is int for n in js_direct["byte_lengths_verified"]
+        ):
             _fail("BROWSER_SCENARIO_FAILED", "Direct JS linear-memory scenario failed.")
 
         if (
-            scenarios["webcrypto_undefined"].get("crypto_undefined") is not True
-            or scenarios["webcrypto_undefined"].get("suite_rc") != 0
-            or scenarios["webcrypto_getrandomvalues_missing"].get("fn_missing") is not True
-            or scenarios["webcrypto_getrandomvalues_missing"].get("suite_rc") != 0
-            or scenarios["webcrypto_throws_exception"].get("suite_rc") != 0
-            or int(scenarios["webcrypto_throws_exception"].get("thrown_count", 0)) <= 0
+            not _matches(scenarios["webcrypto_undefined"], crypto_undefined=True, start_marker=1, suite_rc=0)
+            or not _matches(scenarios["webcrypto_getrandomvalues_missing"], fn_missing=True, suite_rc=0)
+            or not _matches(scenarios["webcrypto_throws_exception"], suite_rc=0)
+            or not _positive_count(scenarios["webcrypto_throws_exception"].get("thrown_count"))
         ):
             _fail("BROWSER_SCENARIO_FAILED", "WebCrypto unavailability/exception contract verification failed.")
 
         mid = scenarios["webcrypto_mid_session_degrade_and_recover"]
         if (
-            mid.get("init_rc") != 0
-            or mid.get("degraded_rc") != 0
-            or mid.get("recovered_rc") != 0
-            or int(mid.get("mid_throws", 0)) <= 0
+            not _matches(mid, init_rc=0, degraded_rc=0, recovered_rc=0)
+            or not _positive_count(mid.get("mid_throws"))
         ):
             _fail("BROWSER_SCENARIO_FAILED", "Mid-session WebCrypto degradation/recovery scenario failed.")
 
@@ -1390,21 +1424,21 @@ def validate_browser_harness_output(
             expected_profile=exp_profile,
         )
 
-        if scenarios["fresh_context_recovery"].get("suite_rc") != 0:
+        if not _matches(scenarios["fresh_context_recovery"], suite_rc=0):
             _fail("BROWSER_SCENARIO_FAILED", "Fresh-context recovery scenario failed.")
 
     cdylib = report.get("standalone_cdylib")
     if not isinstance(cdylib, dict):
         _fail("MISSING_BROWSER_EXECUTION_EVIDENCE", "Missing standalone_cdylib verification block.")
-    for key in ("healthy", "no_crypto"):
+    _check_http(cdylib.get("http_stats"), pages=4, missing=1)
+    for key, expected in (
+        ("healthy", {"reseed_rc": 0, "fill_zero_rc": 0, "fill_null_rc": -1}),
+        ("no_crypto", {"reseed_rc": -5}),
+    ):
         sub = cdylib.get(key)
         if (
             not isinstance(sub, dict)
-            or sub.get("executed") is not True
-            or sub.get("nav_ok") is not True
-            or sub.get("page_errors") != 0
-            or sub.get("console_errors") != 0
-            or sub.get("status") != "PASS"
+            or not _matches(sub, executed=True, nav_ok=True, page_errors=0, console_errors=0, status="PASS", **expected)
         ):
             _fail("BROWSER_SCENARIO_FAILED", f"Standalone cdylib {key} check failed.")
     validate_v8_oqs_abort_trap(
@@ -1419,7 +1453,7 @@ def validate_browser_harness_output(
         or neg_load.get("nav_ok") is not True
         or neg_load.get("executed") is not True
         or neg_load.get("load_rejected") is not True
-        or int(neg_load.get("http_404_delta", 0)) < 1
+        or not _matches(neg_load, http_404_delta=1)
     ):
         _fail("MISSING_LOAD_FAILURE_DETECTION", "Negative missing-Wasm HTTP 404 load probe did not reject as expected.")
 
@@ -1530,7 +1564,7 @@ def run_live_browser_wasm_suite(
 
     out_path = resolve_confined_json_out(repo_root, str(json_out)) if json_out is not None else None
 
-    wb_bin, wb_sha256, wb_is_pinned = ensure_pinned_wasm_bindgen(
+    wb_bin, wb_sha256, _ = ensure_pinned_wasm_bindgen(
         repo_root,
         explicit_wasm_bindgen_bin,
         expected_explicit_sha256=explicit_wasm_bindgen_sha256,
@@ -1539,7 +1573,7 @@ def run_live_browser_wasm_suite(
     if wb_ver_res.returncode != 0:
         _fail("WASM_BINDGEN_VERSION_FAILED", "`wasm-bindgen --version` exited non-zero.")
     wb_version_line = wb_ver_res.stdout.strip()
-    if wb_is_pinned and not wb_version_line.startswith(PINNED_WASM_BINDGEN_CLI_PREFIX):
+    if wb_version_line != PINNED_WASM_BINDGEN_CLI_PREFIX:
         _fail("WASM_BINDGEN_VERSION_MISMATCH", "Unexpected `wasm-bindgen --version` output.")
 
     node_bin, node_sha256 = resolve_verified_node(
@@ -1619,6 +1653,7 @@ def run_live_browser_wasm_suite(
                 {
                     "playwright_package_dir": str(pw_pkg_dir),
                     "chromium_executable_path": str(chromium_bin),
+                    "browser_version": CHROMIUM_VERSION,
                     "legs": leg_configs,
                     "cdylib": {
                         "bindgen_dir": str(cdylib_dir),
@@ -1633,6 +1668,7 @@ def run_live_browser_wasm_suite(
         pw_env = dict(os.environ)
         pw_env["PLAYWRIGHT_BROWSERS_PATH"] = str((repo_root / "target" / "playwright-browsers").resolve(strict=False))
 
+        _verify_playwright_tree(pw_pkg_dir)
         harness_res = run_verified_executable(
             node_bin,
             node_sha256,
@@ -1647,6 +1683,8 @@ def run_live_browser_wasm_suite(
             ),
         )
 
+    if harness_res.returncode == 2:
+        _fail("CHROMIUM_VERSION_MISMATCH", f"Expected Chromium {CHROMIUM_VERSION}.")
     validated = validate_browser_harness_output(
         returncode=harness_res.returncode,
         stdout=harness_res.stdout,
@@ -2075,21 +2113,23 @@ def run_self_tests(repo_root: Path) -> int:
     cases += 1
 
     # 12. Node V8 stack parser (`analyzeV8WasmStack`) preserves frames containing spaces.
-    node_found = shutil.which("node")
-    if node_found is not None:
-        spaced_stack = (
-            "RuntimeError: unreachable\n"
-            "    at mod.wasm.std[9985]::sys::backtrace::__rust_end_short_backtrace::<closure, !> "
-            "(http://127.0.0.1:9999/mod_bg.wasm:wasm-function[12]:0x400)\n"
-            "    at mod.wasm.clathrate_oqs_randombytes "
-            "(http://127.0.0.1:9999/mod_bg.wasm:wasm-function[34]:0x800)\n"
-        )
-        m_re = re.compile(
-            r"^\s*at\s+\S+\.wasm\.(.+?)\s+\(http://127\.0\.0\.1:\d+/[^()]+\.wasm:wasm-function\[\d+\]:0x[0-9a-fA-F]+\)\s*$"
-        )
-        extracted = [m.group(1) for ln in spaced_stack.splitlines() if (m := m_re.match(ln))]
-        if len(extracted) != 2 or "::<closure, !>" not in extracted[0]:
-            raise RuntimeError(f"spaced generic symbol failed V8 frame parse: {extracted!r}")
+    node, node_sha = resolve_verified_node()
+    spaced_symbol = "std[9985]::sys::backtrace::__rust_end_short_backtrace::<closure, !>"
+    spaced_stack = (
+        f"RuntimeError: unreachable\n    at mod.wasm.{spaced_symbol} "
+        "(http://127.0.0.1:9999/mod_bg.wasm:wasm-function[12]:0x400)\n"
+        "    at mod.wasm.clathrate_oqs_randombytes "
+        "(http://127.0.0.1:9999/mod_bg.wasm:wasm-function[34]:0x800)\n"
+        "    at mod.wasm.unparsed\n"
+    )
+    parser_test = V8_STACK_PARSER_JS + "\nconsole.log(JSON.stringify(analyzeV8WasmStack(process.argv[1])));"
+    result = run_verified_executable(node, node_sha, ["-e", parser_test, spaced_stack], cwd=repo_root)
+    if result.returncode or json.loads(result.stdout) != {
+        "wasm_frames": [spaced_symbol, "clathrate_oqs_randombytes"],
+        "wasm_line_count": 3,
+        "mentions_panic": False,
+    }:
+        raise RuntimeError("Node V8 stack parser lost a spaced symbol or an unparsed frame")
     cases += 1
 
     # 12. Negative missing-Wasm HTTP 404 load probe must reject; silent load acceptance fails closed.
@@ -2107,6 +2147,31 @@ def run_self_tests(repo_root: Path) -> int:
     cases += 1
 
     # 13. Browser version string validation rejects arbitrary unredacted strings.
+    def check_fixture(data: dict[str, Any]) -> None:
+        validate_browser_harness_output(
+            returncode=0, stdout=HARNESS_MARKER + json.dumps(data), stderr="", expected_legs=expected_one
+        )
+
+    _expect_category(
+        lambda: check_fixture(dict(base_report, browser_version="100.0.0.1")), "INVALID_BROWSER_REPORT_SCHEMA"
+    )
+    for field, value in (("reseed_rc", 0), ("reseed_rc", -5.0)):
+        inconsistent = _make_valid_fixture_report()
+        inconsistent["standalone_cdylib"]["no_crypto"][field] = value
+        _expect_category(lambda: check_fixture(inconsistent), "BROWSER_SCENARIO_FAILED")
+    inconsistent = _make_valid_fixture_report()
+    del inconsistent["standalone_cdylib"]["http_stats"]
+    _expect_category(lambda: check_fixture(inconsistent), "BROWSER_WASM_LOAD_FAILURE")
+    for counter in (True, "1", 1.5, guest_tok):
+        malformed = _make_valid_fixture_report()
+        malformed["legs"][0]["scenarios"]["healthy_rust_and_c"]["webcrypto_calls"] = counter
+        try:
+            check_fixture(malformed)
+        except BrowserWasmRunnerError as exc:
+            if exc.category != "PROBE_ATTRIBUTED_CONFIG_MISMATCH" or guest_tok in str(exc):
+                raise RuntimeError("Malformed counter was not safely rejected") from exc
+        else:
+            raise RuntimeError("Malformed counter was accepted")
     bad_ver = json.loads(json.dumps(base_report))
     bad_ver["browser_version"] = f"HeadlessChrome/{guest_tok}"
     try:
@@ -2160,6 +2225,25 @@ def run_self_tests(repo_root: Path) -> int:
         # 15. Explicit --chromium-bin and --node-bin require SHA-256 pins.
         fake_cr = tmp_dir / "chromium-fake"
         fake_cr.write_bytes(b"fake-chromium\n")
+        shell_dir = tmp_dir / "target/playwright-browsers" / f"chromium_headless_shell-{EXPECTED_CHROMIUM_HEADLESS_SHELL_REVISION}"
+        shell_dir.mkdir(parents=True)
+        (shell_dir / ("chrome-headless-shell.exe" if os.name == "nt" else "chrome-headless-shell")).write_bytes(b"wrong")
+        with patch.dict(CHROMIUM_SHA256, {_normalize_host_key(platform.system(), platform.machine()): "0" * 64}):
+            _expect_category(
+                lambda: ensure_chromium_executable(
+                    tmp_dir, node_bin=node, node_sha256=node_sha, cli_js=fake_wb, index_js=fake_wb
+                ),
+                "EXECUTABLE_SHA256_MISMATCH",
+            )
+        package = tmp_dir / "package"
+        (package / "lib").mkdir(parents=True)
+        bundle = package / "lib/coreBundle.js"
+        bundle.write_bytes(b"original")
+        digest = _sha256_bytes(json.dumps({"lib/coreBundle.js": _sha256_file(bundle)}).encode())
+        with patch.dict(globals(), PLAYWRIGHT_TREE_SHA256=digest):
+            _verify_playwright_tree(package)
+            bundle.write_bytes(b"modified")
+            _expect_category(lambda: _verify_playwright_tree(package), "PINNED_FILE_SHA256_MISMATCH")
         saved_cr_env = os.environ.pop("CLATHRATE_CHROMIUM_SHA256", None)
         saved_nd_env = os.environ.pop("CLATHRATE_NODE_SHA256", None)
         try:
@@ -2188,6 +2272,10 @@ def run_self_tests(repo_root: Path) -> int:
 
         # 16. run_verified_executable always passes canonical absolute argv[0] and re-verifies
         #     both executable and extra_file_pins immediately before spawn.
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("node", 300)) as timed:
+            _expect_category(lambda: run_verified_executable(node, node_sha, [], cwd=tmp_dir), "PROCESS_TIMEOUT")
+            if timed.call_args.kwargs.get("timeout") != 300:
+                raise RuntimeError("Missing browser process deadline")
         pin_sidecar = tmp_dir / "sidecar.js"
         pin_sidecar.write_bytes(b"console.log(1);\n")
         sidecar_sha = _sha256_file(pin_sidecar)

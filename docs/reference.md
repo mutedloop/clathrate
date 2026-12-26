@@ -401,12 +401,20 @@ revision `1260`) via SHA-256-verified zero-dependency `playwright-core` `1.66.1`
   `clathrate_oqs_randombytes` -> `abort` stack frames on both null pointers and
   WebCrypto-unavailable entropy failure (confirming pre-abort buffer
   zeroization in Wasm linear memory); and runs a dedicated negative HTTP-404
-  `.wasm` load probe. Failure diagnostics emit only structural counts and flags,
-  never guest or browser text.
+  `.wasm` load probe. The runner checks the standalone return codes and
+  HTTP counts independently of the reported pass flags. Browser evaluations
+  have a 30-second deadline and the Node driver has a five-minute deadline.
+  Failure diagnostics omit guest and browser text.
 
 ### Reproduce locally
 
-Requires stable Rust (`wasm32-unknown-unknown`), Python 3.11+, and Node.js 20+:
+Requires stable Rust (`wasm32-unknown-unknown`), Python 3.11+, and Node.js 20+.
+The offline self-test runs the actual V8 stack parser in Node. The live run
+checks the complete Playwright package against a file manifest digest derived
+from the pinned npm archive, including on cache hits. The default Headless
+Shell executable must match the platform SHA-256 from Chrome for Testing.
+Explicit browser overrides require a supplied digest and must also report
+version `161.0.8219.4`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -443,7 +451,8 @@ python3 -BOO tools/browser_wasm_runner.py --run \
   `reseed_interval`.
 - **`panic = "abort"` and `WebAssembly.RuntimeError` traps**: Panics and
   `std::process::abort()` compile to WebAssembly `unreachable` instructions,
-  surfacing in JavaScript as `WebAssembly.RuntimeError: unreachable` and leaving
-  the Wasm instance terminated. Prefer fallible Rust APIs and checked
+  surfacing in JavaScript as `WebAssembly.RuntimeError: unreachable`. A trap
+  ends the current call, not necessarily the instance. Discard the affected
+  instance and its outputs after an abort. Prefer fallible Rust APIs and checked
   `clathrate_*` C functions over `ClathrateRng` / `clathrate_oqs_randombytes` /
   `clathrate_rng_*` in browser applications.

@@ -22,7 +22,9 @@ material, its source revision, modifications and applicable terms in
 ## Local checks
 
 Use Rust 1.87+ with rustfmt and Clippy, Python 3.11+ with OpenSSL, and a
-C11/C++20 compiler. Run from the repository root:
+C11/C++20 compiler. The browser WASM runner self-test invoked by Unix workspace
+tests also requires Node.js 20+ to exercise the JavaScript stack parser.
+Run from the repository root:
 
 ```sh
 cargo fmt --all -- --check

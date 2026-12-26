@@ -162,6 +162,7 @@ jobs:
           cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --target wasm32-unknown-unknown --features wasm-js -- -D warnings
           cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --no-default-features --features wasm-js --target wasm32-unknown-unknown -- -D warnings
       - name: Run Browser WASM integration tests in Headless Chromium (wasm32-unknown-unknown + wasm-js)
+        timeout-minutes: 15
         run: |
           python3 -BOO tools/browser_wasm_runner.py --self-test
           python3 -BOO tools/browser_wasm_runner.py --run --json-out target/browser-wasm/summary.json
