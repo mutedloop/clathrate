@@ -5,7 +5,7 @@
 - **Report date**: `2026-12-23`
 - **Baseline `main` revision**: `3f4c24f` + `#24` Stage 2 evidence (through merged PRs `#3`, `#8`–`#16`, `#30`–`#32`, and `#34`–`#39`, closing `#4`–`#7`, `#17`, `#18`, `#26`, and `#33`, plus `#23` non-blocking macOS ARM64 workflow and `#24` opt-in `RDSEED`/`RNDRRS` compatibility workflow & recorded multi-OS `RDSEED` evidence)
 - **Historical S8 composite snapshot**: `747352ee3390bc15a7aa1d4f4643a46cdf0e36cba2351548932f7028c36c659b` ([`S8.sha256`](S8.sha256))
-- **Pinned root `Cargo.lock` SHA-256**: `4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238` (unchanged since S1)
+- **Current root `Cargo.lock` SHA-256**: `815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e` (post-S8 `libc` update, PR `#41`)
 - **Overall status**: **Experimental — not production-certified; all five S8 release gates (`RB-01`–`RB-05`) remain open.** Post-S8 engineering added automated multi-OS CI, MSVC ABI consumers, isolated C `leancrypto` differential fuzzing, `keccak_f1600` disassembly inspection, conditioning Timecop checks, and a Linux QEMU `/dev/vmgenid` harness while preserving the frozen S8 production implementation.
 
 ---
@@ -31,10 +31,10 @@ unverified, and which open issues track the remaining work:
    [`clathrate-core/src/`](../../clathrate-core/src), [`clathrate-sys/src/`](../../clathrate-sys/src),
    [`clathrate-ffi/src/lib.rs`](../../clathrate-ffi/src/lib.rs), and
    [`clathrate.h`](../../clathrate-ffi/include/clathrate.h), together with root
-   [`Cargo.toml`](../../Cargo.toml) dependencies and [`Cargo.lock`](../../Cargo.lock), remain
-   behaviorally identical to S8 (only SPDX headers and reviewed documentation/test pins registered
-   in `DOCUMENTED_SOURCE_PINS` inside [`s8_audit_verifier.py`](../../tools/s8_audit_verifier.py)
-   changed).
+   [`Cargo.toml`](../../Cargo.toml) dependency declarations, retain the S8 implementation
+   and requirements. The root [`Cargo.lock`](../../Cargo.lock) now resolves `libc` to
+   `0.2.192` rather than `0.2.191` (see the [dependency policy](../dependency-policy.md)).
+   Historical S8 results cover the original resolution only.
 2. **No silent claim promotion or premature gate closure**: All five S8 release gates
    (`RB-01`–`RB-05`) remain **open**, and formal claim dispositions in
    [`SECURITY_CLAIMS_REGISTER.md`](../SECURITY_CLAIMS_REGISTER.md) remain at their S8 values until

@@ -5,7 +5,7 @@
 
 Capabilities:
   1. Repository Audit Package Verification (`python3 -BOO tools/s8_audit_verifier.py`):
-     - Verifies `Cargo.lock` SHA-256 (`4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238`).
+     - Verifies the current `Cargo.lock` separately from the historical S8 lockfile.
      - Checks the public inventory independently of the pinned historical S8 manifest.
        Source files with reviewed documentation edits have separate fixed pins.
      - Verifies the 6-column S8 Claims Register (`PRIM-01`..`ABI-01`, `18` claims): exact column schema,
@@ -50,9 +50,11 @@ import tomllib
 from pathlib import Path
 
 
-EXPECTED_CARGO_LOCK_SHA256: str = (
+S8_CARGO_LOCK_SHA256: str = (
     "4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238"
 )
+EXPECTED_CARGO_LOCK_SHA256 = "815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e"
+S8_LIBC_CHECKSUM = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 TRACKER_DOCS: set[str] = {
     "docs/ASSURANCE_ROADMAP.md",
@@ -156,6 +158,7 @@ PUBLIC_REVISIONS = {
 }
 # Exact reviewed revisions (doc clarifications, MSRV 1.87, packaging metadata & Windows CI portability).
 DOCUMENTED_SOURCE_PINS = {
+    "Cargo.lock": EXPECTED_CARGO_LOCK_SHA256,
     "Cargo.toml": "6201561c0289304d78285956fbb991fb2014991ada3137afafa03eaa6665afae",
     "clathrate-core/Cargo.toml": "976f267dfdb8860f9151da5ae2d25d86e7fbf995389eaeaa918e94aa8612bf7b",
     "clathrate-core/src/health.rs": "0f272a4e68522f438177f80bd0cc523d847dac527c5146cdd80e3722e555c6bc",
@@ -194,7 +197,7 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/src/lib.rs": "f2e247dac85038036c464ac893b2464498614cf931c7b81fc3b2f668bfcda97f",
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
-    "tools/dependency_policy_audit.py": "fa8925a5a871a2298347d4a26a60cd19c2689947eadb76abca3696d610be6c27",
+    "tools/dependency_policy_audit.py": "3abe2992728e0246ed5700ad2796e3ff4035e6f7dd157ad7b3ce514b7c4d1d88",
     "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
@@ -777,7 +780,7 @@ def verify_audit_package_doc(
         raise RuntimeError(
             f"live composite workspace SHA-256 {expected_composite} missing/mismatched in docs/AUDIT_PACKAGE_S8.md"
         )
-    if EXPECTED_CARGO_LOCK_SHA256 not in pkg_txt:
+    if S8_CARGO_LOCK_SHA256 not in pkg_txt:
         raise RuntimeError("Cargo.lock SHA-256 missing in docs/AUDIT_PACKAGE_S8.md")
 
     # 1. Executive Release Blockers Matrix (`RB-01`..`RB-05`)
@@ -943,6 +946,12 @@ def verify_audit_package_doc(
         crole = r[2].strip("` ")
         clic = r[3].strip("` ")
         ccksum = r[4].strip("` ")
+        # Apply PR #41 only to the exact frozen S8 entry; still check role and license below.
+        if cname == "libc":
+            if (cver, ccksum) != ("0.2.191", S8_LIBC_CHECKSUM):
+                raise RuntimeError("historical S8 libc version or checksum mismatch")
+            cver = "0.2.192"
+            ccksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
         nv = (cname, cver)
         if nv not in expected_by_nv:
             raise RuntimeError(f"SBOM lists unknown crate/version {nv} not in Cargo.lock")
@@ -1057,7 +1066,7 @@ def _verify_s8_v2_commit_and_row_provenance(
     if (
         s8_v2_sum.get("git_clone_used") is not True
         or s8_v2_sum.get("git_status_clean_after_build") is not True
-        or s8_v2_sum.get("cargo_lock_sha256") != EXPECTED_CARGO_LOCK_SHA256
+        or s8_v2_sum.get("cargo_lock_sha256") != S8_CARGO_LOCK_SHA256
         or not re.fullmatch(r"[0-9a-f]{40}", commit_sha1)
         or v2_comp not in road_all_snaps
     ):
@@ -1671,6 +1680,11 @@ def run_self_tests(real_repo: Path) -> None:
             lambda: verify_repository_package(c9, precomputed_sbom_graph=sbom_graph),
             "SBOM checksum mismatch on zeroize",
         )
+        pkg.write_text((ok_repo / "docs/AUDIT_PACKAGE_S8.md").read_text().replace(S8_LIBC_CHECKSUM, "0" * 64))
+        _expect_raises(
+            lambda: verify_repository_package(c9, precomputed_sbom_graph=sbom_graph),
+            "historical S8 libc version or checksum mismatch",
+        )
 
         # 14. S8-V4a: Misclassified SBOM dependency role (`zeroize` -> `dev-only (criterion)`) must fail closed
         c9b = base / "c9b"
@@ -1877,7 +1891,7 @@ def run_self_tests(real_repo: Path) -> None:
             "git_clone_used": True,
             "git_status_clean_after_build": True,
             "workspace_41_composite_sha256": "10a57529bdfd16dcac71da7cf65ca3aa5394468604e21811c966db475d6aefab",
-            "cargo_lock_sha256": EXPECTED_CARGO_LOCK_SHA256,
+            "cargo_lock_sha256": S8_CARGO_LOCK_SHA256,
             "cloned_head_commit_sha1": real_commit,
             "total_elapsed_seconds": 208.17,
             "steps": synth_steps,
