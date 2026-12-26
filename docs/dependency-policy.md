@@ -19,7 +19,11 @@ with SHA-256-pinned [`cargo-deny` `0.22.3`](https://github.com/EmbarkStudios/car
 
 1. **Root workspace** ([`Cargo.toml`](../Cargo.toml) / [`Cargo.lock`](../Cargo.lock),
    `66` packages across `--all-features`, SHA-256
-   `4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238`).
+   `815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e`).
+   The only change from the frozen S8 inventory is Unix runtime dependency
+   `libc` (`0.2.191` to `0.2.192`, `MIT OR Apache-2.0`, crates.io SHA-256
+   `8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308`).
+   The S8 verifier applies this exact delta before checking the live inventory.
 2. **Isolated differential fuzzing workspace** ([`fuzz/Cargo.toml`](../fuzz/Cargo.toml) /
    [`fuzz/Cargo.lock`](../fuzz/Cargo.lock), `13` packages across `--all-features`,
    SHA-256 `e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1`).

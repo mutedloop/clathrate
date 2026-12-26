@@ -51,7 +51,7 @@ from typing import Callable
 import urllib.request
 
 
-EXPECTED_ROOT_LOCK_SHA256 = "4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238"
+EXPECTED_ROOT_LOCK_SHA256 = "815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e"
 EXPECTED_FUZZ_LOCK_SHA256 = "e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1"
 CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
@@ -1671,7 +1671,7 @@ def audit_repository(
                 workspace="root",
                 subject="Cargo.lock",
                 detail=f"Expected SHA-256 {EXPECTED_ROOT_LOCK_SHA256}, got {before_root_sha}.",
-                remediation="Review dependency changes, update AUDIT_PACKAGE_S8.md SBOM, and update pinned lockfile hashes.",
+                remediation="Review dependency changes, update the post-S8 SBOM delta and lockfile pins, and preserve the frozen S8 report.",
             )
         if before_fuzz_sha != EXPECTED_FUZZ_LOCK_SHA256:
             _fail(
