@@ -203,7 +203,7 @@ DOCUMENTED_SOURCE_PINS = {
     "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
-    "tools/wasi_preview2_runner.py": "2580811f657d89c7eb7fd53f66df49f7fb06fb18c6c2ee544238d91d3365e560",
+    "tools/wasi_preview2_runner.py": "c92334bd9058a809625a915c280ac1bb90004d3481ecb163ab7087abb9f778bc",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",

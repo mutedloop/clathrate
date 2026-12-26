@@ -120,9 +120,6 @@ RAW_HEX_SECRET_RE = re.compile(r"[0-9a-fA-F]{32,}")
 BYTE_ARRAY_SECRET_RE = re.compile(
     r"\[\s*(?:0x[0-9a-fA-F]+|\d+)(?:\s*,\s*(?:0x[0-9a-fA-F]+|\d+)){7,}\s*\]"
 )
-WASM_TRAP_CAUSE_RE = re.compile(
-    r"^\s*(?:\d+:\s*)?wasm trap:\s*(?P<cause>[A-Za-z0-9 `_-]{1,80})\s*$"
-)
 WASM_UNREACHABLE_TRAP_LINE_RE = re.compile(
     r"^\s*(?:\d+:\s*)?wasm trap:\s+wasm `unreachable` instruction executed\s*$"
 )
@@ -169,11 +166,7 @@ def _redact_diagnostic(text: str, *, max_chars: int = 240) -> str:
 
 def _summarize_guest_failure(*, returncode: int, stdout: str, stderr: str) -> str:
     """Return zero-echo structural metadata without including arbitrary guest stdout/stderr."""
-    trap_causes: list[str] = []
-    for raw_ln in stderr.splitlines():
-        m_trap = WASM_TRAP_CAUSE_RE.match(raw_ln)
-        if m_trap is not None:
-            trap_causes.append(_redact_diagnostic(m_trap.group("cause"), max_chars=80))
+    unreachable = any(WASM_UNREACHABLE_TRAP_LINE_RE.fullmatch(line) for line in stderr.splitlines())
     lower_combined = f"{stdout}\n{stderr}".lower()
     panicked = (
         "panicked" in lower_combined
@@ -181,7 +174,7 @@ def _summarize_guest_failure(*, returncode: int, stdout: str, stderr: str) -> st
         or "entered unreachable code" in lower_combined
     )
     return (
-        f"returncode={returncode}, trap_causes={trap_causes!r}, panicked={panicked}, "
+        f"returncode={returncode}, unreachable_trap={unreachable}, panicked={panicked}, "
         f"stdout_lines={len(stdout.splitlines())}, stderr_lines={len(stderr.splitlines())}"
     )
 
@@ -448,7 +441,7 @@ def validate_wasi_execution_output(
     ):
         _fail(
             "MISSING_WASI_EXECUTION_EVIDENCE",
-            f"Unexpected libtest counts (must run 1 test with 0 ignored/filtered/failed): {m_summary.group(0)!r}",
+            "Unexpected libtest counts (must run 1 test with 0 ignored/filtered/failed).",
         )
 
     probe_lines = [ln for ln in stdout.splitlines() if ln.startswith(PROBE_MARKER)]
@@ -558,13 +551,7 @@ def validate_negative_trap_probe(*, returncode: int, stdout: str, stderr: str) -
             "TRAP_PROBE_DID_NOT_TRAP",
             f"Backtrace lacked numbered `clathrate_oqs_randombytes` frame ({meta}).",
         )
-    oqs_idx = min(oqs_indices)
-    has_inner_abort = any(
-        idx < oqs_idx
-        and (sym == "abort" or sym.endswith("::abort") or "::abort_internal" in sym)
-        for idx, sym in frames
-    )
-    if not has_inner_abort:
+    if frames[0] != (0, "abort") or min(oqs_indices) <= 0:
         _fail(
             "TRAP_PROBE_DID_NOT_TRAP",
             f"Backtrace lacked inner `abort` frame called by `clathrate_oqs_randombytes` ({meta}).",
@@ -914,12 +901,13 @@ def run_self_tests(repo_root: Path) -> int:
                 raise RuntimeError(f"secret leak check failed or echoed secret: {exc}") from exc
     cases += 1
 
-    # 9. Zero-echo failure diagnostics never include hex secrets OR Rust decimal byte arrays.
+    # 9. Failure diagnostics must not copy guest data, even in a trap cause.
+    guest_cause = "SYNTHETIC_GUEST_VALUE"
     try:
         validate_wasi_execution_output(
             returncode=134,
             stdout=f"dump={secret_marker}",
-            stderr=f"assertion failed: left: {decimal_array_marker}\nwasm trap: wasm `unreachable` instruction executed\n",
+            stderr=f"assertion failed: left: {decimal_array_marker}\nwasm trap: {guest_cause}\n",
             expected_profile="release",
             expected_rand_core=True,
         )
@@ -929,6 +917,7 @@ def run_self_tests(repo_root: Path) -> int:
             exc.category != "WASI_RUNTIME_TRAP_OR_NONZERO_EXIT"
             or secret_marker in str(exc)
             or decimal_array_marker in str(exc)
+            or guest_cause in str(exc)
         ):
             raise RuntimeError(f"failure diagnostic leaked guest material: {exc}") from exc
     cases += 1
@@ -958,6 +947,8 @@ def run_self_tests(repo_root: Path) -> int:
             "panicked at tests/wasi.rs:10: internal error: entered unreachable code\n" + valid_trap_stderr,
         ),
         (134, "running 1 test\n", valid_trap_stderr),
+        (134, valid_trap_stdout, valid_trap_stderr.replace("!abort\n", "!helper::abort_internal_check\n")),
+        (134, valid_trap_stdout, valid_trap_stderr.replace("!abort\n", "!helper::abort\n")),
         (134, valid_trap_stdout, "wasm trap: wasm `unreachable` instruction executed\n"),
         # Unrelated memory trap with `unreachable` in module filename and symbol substring:
         (

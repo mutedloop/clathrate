@@ -310,7 +310,9 @@ integration consumer on `wasm32-wasip2` inside SHA-256-verified
   omits the `CLATHRATE_WASI_P2_PROBE` record; a dedicated negative run
   (`CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null`) confirms that
   `clathrate_oqs_randombytes(NULL, 16)` triggers a WebAssembly `unreachable`
-  trap and non-zero exit status in Wasmtime.
+  trap and non-zero exit status in Wasmtime. The runner requires frame zero
+  to be exactly `abort` with the callback farther down the stack. Failure
+  summaries report trap and panic flags rather than guest-supplied messages.
 
 ### Reproduce locally
 
