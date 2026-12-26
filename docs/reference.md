@@ -47,13 +47,13 @@ reconciliation after the frozen S8 baseline, see the
 | macOS `x86_64` (`x86_64-apple-darwin`) | Required GitHub-hosted Intel macOS CI (`macos-26-intel` in [`ci.yml`](../.github/workflows/ci.yml): workspace Clippy and locked workspace test suite including Darwin `getentropy`, `mach_vm_allocate` / `VM_INHERIT_ZERO` single-threaded `fork()` divergence, `mlock`, and Clang C11 and C++17/C++20 `staticlib` ASan+UBSan & `libclathrate.dylib` ABI consumers) + opt-in `RDSEED` compatibility **`PASS`** on `Intel Core i7-8700B` (`32/32` `8 B` debug/release in [run `51277187410`](https://github.com/mutedloop/clathrate/actions/runs/51277187410)) | Physical TRNG lab entropy qualification (`ENT-03`) and silicon side-channel measurements |
 | macOS `ARM64` (`aarch64-apple-darwin`) | Non-blocking scheduled and manually dispatchable GitHub-hosted Apple Silicon workflow ([`macos-arm64.yml`](../.github/workflows/macos-arm64.yml) on `refs/heads/main`, asserting native `Darwin arm64` / `aarch64-apple-darwin` with `proc_translated=0`, workspace Clippy, debug & release workspace tests, `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; prior hosted `macos-15` execution on `main` in [run `50756186250`](https://github.com/mutedloop/clathrate/actions/runs/50756186250)), plus local native Apple M3 Pro (`Mac15,6`, `hw.optional.arm.FEAT_RNG=0` **`UNSUPPORTED`** negative-path verified) historical S1–S8 assurance campaign; intentionally kept outside required PR merge checks | Live `FEAT_RNG` (`RNDRRS`) silicon (`#24`), other Apple/ARM64 hosts, and silicon side-channel measurements |
 | Windows `x86_64` (`x86_64-pc-windows-msvc`) | Required Windows MSVC CI (workspace Clippy and locked workspace test suite including `ProcessPrng`, `VirtualLock`, `QPC`, and `cl.exe` C11/C++17/C++20 `staticlib` & `clathrate.dll` ABI consumers) + opt-in `RDSEED` compatibility **`PASS`** on `Windows Server 2025` / `AMD64 Family 25` (`32/32` `8 B` debug/release in [run `51277187410`](https://github.com/mutedloop/clathrate/actions/runs/51277187410)) | Physical TRNG lab entropy qualification (`ENT-03`) and Windows ASan |
+| WASI Preview 2 (`wasm32-wasip2`) | Required Linux `x86_64` CI (`Bare-Metal no_std & WASM Targets` in [`ci.yml`](../.github/workflows/ci.yml)): workspace and integration-consumer Clippy (`-D warnings`) plus [`wasi_preview2_runner.py`](../tools/wasi_preview2_runner.py) executing [`wasi_preview2_runtime.rs`](../clathrate-ffi/tests/wasi_preview2_runtime.rs) inside SHA-256-verified Wasmtime `v52.0.1` across `(debug \| release) x (rand-core \| --no-default-features)` (`wasi:random/random`, `0`/`1`/`32`/`256`/`4096 B` draws, steady-state `reseed_count` amortization, `clathrate_*` C ABI, `AlphaTooLong` & `MemoryLockRefused` error contracts, and live `abort_oqs_null` Wasm `unreachable` trap verification) | OS page locking (`mlock`), hardware TRNG (`RDSEED`/`RNDRRS`), OS threads/`fork()`, and automatic linear-memory snapshot-restore detection are unsupported in WASI Preview 2 (see [WASI Preview 2 limits](#wasi-preview-2-runtime-integration-checks-and-unsupported-features)) |
 
 ### Cross-compiled static and disassembly checks (no target runtime execution)
 
 | Target | Cross-compiled check in Ubuntu CI | Missing runtime evidence |
 | --- | --- | --- |
 | Android (`target_os = "android"`) | Shares `cfg(any(target_os = "linux", target_os = "android"))` source paths in `clathrate-sys` (not cross-compiled in CI) | Android toolchain build and target runtime execution |
-| WASI Preview 2 (`wasm32-wasip2`) | Workspace Clippy cross-check (`cargo clippy --locked --workspace --target wasm32-wasip2`) | Execution inside a WASI Preview 2 runtime (`#21`) |
 | Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) | `clathrate-core` `cargo check` and `clathrate-ffi --features wasm-js` Clippy cross-check | Headless browser runtime & WebCrypto failure-path execution (`#22`) |
 | Cortex-M4F (`thumbv7em-none-eabihf`) | `clathrate-core` `#![no_std]` Clippy cross-check and `keccak_f1600` release disassembly audit | Actual MCU/emulator execution, entropy source integration, hardware timing, and lifecycle |
 
@@ -286,3 +286,75 @@ exercise `OsPlatform::execution_context_token()` (`VAULT-02`) on Linux `x86_64`:
   restores only on Linux guests that expose a 16-byte `mmap`pable `/dev/vmgenid`
   device; stock mainline Linux, macOS, Windows, and WASM guests still require
   explicit caller reseeding (`reseed_with_alpha` / `generate_pr`) on restore.
+
+## WASI Preview 2 runtime integration checks and unsupported features
+
+In [CI](../.github/workflows/ci.yml) (`Bare-Metal no_std & WASM Targets`),
+[`wasi_preview2_runner.py`](../tools/wasi_preview2_runner.py) compiles and runs
+the locked [`wasi_preview2_runtime.rs`](../clathrate-ffi/tests/wasi_preview2_runtime.rs)
+integration consumer on `wasm32-wasip2` inside SHA-256-verified
+[`wasmtime` `v52.0.1`](https://github.com/bytecodealliance/wasmtime/releases/tag/v52.0.1)
+(verifying both the release archive SHA-256 on download and the cached
+`wasmtime` executable SHA-256 before every invocation):
+
+- **Exercised scope**: `debug` and `release` builds with both default features
+  (`rand-core`) and `--no-default-features`, covering `ClathrateRbg256`,
+  `ClathrateRbg512`, `new_lazy`, `GlobalClathrateRbg`, `ClathrateRng*`, and
+  `clathrate_*` C ABI entrypoints across `0`, `1`, `32`, `256`, and `4096`-byte
+  sentinel-guarded requests, steady-state `reseed_count` call-limit
+  amortization, explicit `reseed_with_alpha`, `generate_pr`, `AlphaTooLong`
+  (`> 84 B`) rejection + buffer zeroization, and post-error recovery without
+  statistical randomness assertions or secret logging.
+- **Fail-closed trap and execution checks**: CI fails if Wasmtime exits
+  non-zero, emits a WebAssembly trap, runs `0` tests, filters/ignores tests, or
+  omits the `CLATHRATE_WASI_P2_PROBE` record; a dedicated negative run
+  (`CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null`) confirms that
+  `clathrate_oqs_randombytes(NULL, 16)` triggers a WebAssembly `unreachable`
+  trap and non-zero exit status in Wasmtime. The runner requires frame zero
+  to be exactly `abort` with the callback farther down the stack. Failure
+  summaries report trap and panic flags rather than guest-supplied messages.
+
+### Reproduce locally
+
+```sh
+rustup target add wasm32-wasip2
+cargo clippy --locked --workspace --target wasm32-wasip2 -- -D warnings
+cargo clippy --locked -p clathrate-ffi --test wasi_preview2_runtime --target wasm32-wasip2 -- -D warnings
+cargo clippy --locked -p clathrate-ffi --test wasi_preview2_runtime --no-default-features --target wasm32-wasip2 -- -D warnings
+python3 -BOO tools/wasi_preview2_runner.py --self-test
+python3 -BOO tools/wasi_preview2_runner.py --run --json-out target/wasi-preview2/summary.json
+
+# Optional offline override with a pre-installed Wasmtime binary:
+python3 -BOO tools/wasi_preview2_runner.py --run --wasmtime-bin /path/to/wasmtime --wasmtime-sha256 <64-hex-sha256>
+```
+
+### Unsupported features and WASI Preview 2 limits
+
+- **Strict memory locking (`LockPolicy::Strict` / `CLATHRATE_LOCK_STRICT`)**:
+  WebAssembly linear memory provides no OS `mlock`/`VirtualLock`,
+  `MADV_DONTDUMP`, or `MADV_WIPEONFORK` syscalls. `LockPolicy::BestEffort`
+  allocates 64-byte-aligned zeroed heap memory (`memory_locked = false`,
+  `wipe_on_fork = false`, `excluded_from_dumps = false`) wiped on `Drop`,
+  whereas `LockPolicy::Strict` deterministically fails closed with
+  `PageError::MemoryLockRefused` (`CLATHRATE_ERR_PAGE_ALLOC`).
+- **CPU hardware TRNG (`CpuHwRngSource`) and `strict_hybrid`**: `RDSEED` and
+  `RNDRRS` instructions are unavailable on `wasm32`
+  (`CpuHwRngSource::is_available() == false`). `CpuJitterSource` depends on
+  whether the host's `wasi:clocks/monotonic-clock` passes
+  `probe_timer_granularity`; hosts with coarse or virtualized clocks disable
+  `CpuJitterSource` and cause `ClathrateRbgConfig::strict_hybrid()`
+  (`CLATHRATE_FLAG_STRICT_HYBRID`) to fail closed (`PhysicalSourceRequired` /
+  `QuorumNotMet`).
+- **`panic = "abort"` trap behavior**: `wasm32-wasip2` compiles with
+  `panic = "abort"`, so panics and `abort()` become WebAssembly `unreachable`
+  traps rather than unwinding across FFI. Prefer fallible Rust APIs and checked
+  `clathrate_*` C functions over infallible `ClathrateRng` /
+  `clathrate_oqs_randombytes` / `clathrate_rng_*` helpers when host trap
+  handling is undesirable.
+- **No `fork()`, OS threads, automatic snapshot detection, or `wasm-js`**:
+  Standard `wasm32-wasip2` is single-process without `fork()` or
+  `std::thread::spawn`, `OsPlatform::execution_context_token()` is constant
+  (`[0u8; 24]`) so Wasm/Wizer linear-memory snapshots require explicit caller
+  reinitialization or reseeding on restore, and `--features wasm-js` applies
+  only to `wasm32-unknown-unknown` browser hosts rather than WASI
+  (`wasi:random/random`).

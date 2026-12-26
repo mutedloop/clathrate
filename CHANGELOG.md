@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Added WASI Preview 2 (`wasm32-wasip2`) runtime integration coverage in CI via
+  [`clathrate-ffi/tests/wasi_preview2_runtime.rs`](clathrate-ffi/tests/wasi_preview2_runtime.rs)
+  and [`tools/wasi_preview2_runner.py`](tools/wasi_preview2_runner.py) (`18`
+  `-BOO` self-tests, SHA-256-verified Wasmtime `v52.0.1` archive and cached
+  executable checks across `debug`/`release` and default/`--no-default-features`
+  builds, plus live `abort_oqs_null` WebAssembly `unreachable` trap detection),
+  and fixed WASI `OsPlatform::execution_context_token()` in
+  [`clathrate-sys/src/platform.rs`](clathrate-sys/src/platform.rs) to return
+  `[0u8; 24]` instead of a stack-frame address that triggered spurious per-call
+  DRBG re-instantiation (`#21`).
+- Updated `libc` from `0.2.191` to `0.2.192` in [`Cargo.lock`](Cargo.lock) while
+  preserving the frozen S8 audit report (`#41`).
+
 - Fixed GitHub Markdown table-pipe and MathML backslash-unescape rendering quirks
   in [`docs/CONFORMANCE_S2_REPORT.md`](docs/CONFORMANCE_S2_REPORT.md),
   [`docs/MATH_VERIFICATION_S3_REPORT.md`](docs/MATH_VERIFICATION_S3_REPORT.md),
