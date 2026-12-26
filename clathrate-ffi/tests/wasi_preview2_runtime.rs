@@ -561,11 +561,18 @@ mod wasi_p2 {
     #[test]
     fn wasi_preview2_public_api_and_error_contracts() {
         if matches!(parse_trap_probe_mode(), TrapProbeMode::AbortOqsNull) {
+            println!("\nCLATHRATE_WASI_TRAP_PROBE_ENTER abort_oqs_null");
+            io::stdout().flush().expect("flush pre-trap probe stdout");
             // Deliberate fail-closed abort probe (`unreachable` trap on wasm32-wasip2).
+            // Do not call `unreachable!()` or `panic!()` afterward: if the callback ever
+            // returned instead of aborting, returning cleanly here ensures the runner rejects
+            // the run rather than mistaking a test-harness panic for the production abort.
             unsafe {
                 clathrate_oqs_randombytes(ptr::null_mut(), 16);
             }
-            unreachable!("clathrate_oqs_randombytes(NULL, 16) must abort before returning");
+            println!("CLATHRATE_WASI_TRAP_PROBE_RETURNED abort_oqs_null");
+            io::stdout().flush().expect("flush post-trap probe stdout");
+            return;
         }
 
         let jitter_available = verify_platform_and_unsupported_features();

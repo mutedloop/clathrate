@@ -5,21 +5,25 @@
 
 Capabilities:
   1. Live WASI Preview 2 Runtime Suite (`python3 -BOO tools/wasi_preview2_runner.py --run`):
-     - Bootstraps and SHA-256-verifies both the official `bytecodealliance/wasmtime` `v52.0.1`
-       release archive and the cached `wasmtime` executable under `target/wasmtime-bin/` before
-       every invocation (or verifies an explicit `--wasmtime-bin` override).
-     - Snapshots `Cargo.lock` before and after `--locked` builds to guarantee lockfile immutability.
+     - Bootstraps and SHA-256-verifies the official `bytecodealliance/wasmtime` `v52.0.1` release
+       archive on download, requires an explicit SHA-256 pin for any `--wasmtime-bin` override, and
+       re-verifies the `wasmtime` executable SHA-256 immediately before every subprocess invocation.
+     - Snapshots `Cargo.lock` before and after `--locked` builds to guarantee lockfile immutability,
+       and redacts `>=32`-hex substrings from all failure diagnostics before raising errors.
      - Compiles `clathrate-ffi --test wasi_preview2_runtime --target wasm32-wasip2` across all four
        `(debug | release) x (default rand-core | --no-default-features)` configurations, executes
        each `.wasm` component in Wasmtime, and fails closed on traps, non-zero exits, `0 passed` /
        filtered / ignored tests, missing `CLATHRATE_WASI_P2_PROBE` records, or secret hex output.
      - Runs a live negative trap probe (`CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null`) against the
-       compiled WASI component to verify that WebAssembly `unreachable` traps exit non-zero and are
-       rejected fail-closed.
+       compiled WASI component, requiring the pre-call probe marker, `clathrate_oqs_randombytes`
+       in the Wasm backtrace, and a genuine Wasm `unreachable` abort trap (rejecting test-harness
+       panics, returned callbacks, or unrelated CLI errors).
   2. Deterministic Verifier Self-Tests (`python3 -BOO tools/wasi_preview2_runner.py --self-test`):
-     - Exercises 14 positive and negative fixtures covering trap rejection, missing execution (`0`
-       tests / missing probe marker / filtered tests), config attribution mismatches, secret-leak
-       detection, binary SHA-256 verification, archive traversal guards, and output path confinement.
+     - Exercises 16 positive and negative fixtures covering trap rejection, failure-diagnostic hex
+       redaction, false-positive panic/return trap rejection, missing execution (`0` tests / missing
+       probe marker / filtered tests), config attribution mismatches, mandatory `--wasmtime-bin`
+       SHA-256 pinning, per-invocation executable re-hashing, archive traversal guards, and output
+       path confinement.
 """
 
 from __future__ import annotations
@@ -48,6 +52,8 @@ TARGET_TRIPLE = "wasm32-wasip2"
 TEST_PACKAGE = "clathrate-ffi"
 TEST_TARGET_NAME = "wasi_preview2_runtime"
 PROBE_MARKER = "CLATHRATE_WASI_P2_PROBE "
+TRAP_PROBE_ENTER_LINE = "CLATHRATE_WASI_TRAP_PROBE_ENTER abort_oqs_null"
+TRAP_PROBE_RETURNED_MARKER = "CLATHRATE_WASI_TRAP_PROBE_RETURNED"
 EXPECTED_BYTE_LENGTHS = [0, 1, 32, 256, 4096]
 EXPECTED_PROBE_KEYS = frozenset(
     {
@@ -107,7 +113,7 @@ PINNED_WASMTIME_ARCHIVES: dict[tuple[str, str], tuple[str, str, str, str]] = {
 }
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-RAW_HEX_SECRET_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+RAW_HEX_SECRET_RE = re.compile(r"[0-9a-fA-F]{32,}")
 LIBTEST_SUMMARY_RE = re.compile(
     r"^test result: (?P<result>ok|FAILED)\. "
     r"(?P<passed>\d+) passed; (?P<failed>\d+) failed; "
@@ -136,6 +142,13 @@ def _sha256_bytes(data: bytes) -> str:
 
 def _sha256_file(path: Path) -> str:
     return _sha256_bytes(path.read_bytes())
+
+
+def _redact_diagnostic(text: str, *, max_chars: int = 512) -> str:
+    redacted = RAW_HEX_SECRET_RE.sub("[REDACTED_HEX]", text.strip())
+    if len(redacted) > max_chars:
+        return redacted[:max_chars] + "...[truncated]"
+    return redacted
 
 
 def _normalize_host_key(sys_name: str, machine: str) -> tuple[str, str]:
@@ -211,21 +224,27 @@ def ensure_pinned_wasmtime(
         if not explicit_bin.is_file():
             _fail("MISSING_WASMTIME_BINARY", f"Specified --wasmtime-bin does not exist: {explicit_bin}")
         req_sha = expected_explicit_sha256 or os.environ.get("CLATHRATE_WASMTIME_SHA256")
-        if req_sha is not None and not HEX64_RE.fullmatch(req_sha):
-            _fail(
-                "INVALID_WASMTIME_SHA256_PIN",
-                f"Expected 64 lowercase hex chars for wasmtime SHA-256, got {req_sha!r}.",
-            )
         if req_sha is None and explicit_bin.resolve().is_relative_to(cache_root) and host_key in PINNED_WASMTIME_ARCHIVES:
             req_sha = PINNED_WASMTIME_ARCHIVES[host_key][3]
+        if req_sha is None:
+            _fail(
+                "MISSING_WASMTIME_SHA256_PIN",
+                "Passing --wasmtime-bin outside target/wasmtime-bin requires --wasmtime-sha256 "
+                "(or CLATHRATE_WASMTIME_SHA256) so unverified executables cannot run.",
+            )
+        if not HEX64_RE.fullmatch(req_sha):
+            _fail(
+                "INVALID_WASMTIME_SHA256_PIN",
+                f"Expected 64 lowercase hex chars for wasmtime SHA-256, got {_redact_diagnostic(req_sha)!r}.",
+            )
         actual_sha = _sha256_file(explicit_bin)
-        if req_sha is not None and actual_sha != req_sha:
+        if actual_sha != req_sha:
             _fail(
                 "WASMTIME_BINARY_SHA256_MISMATCH",
                 f"Executable SHA-256 mismatch for {explicit_bin}: expected {req_sha}, got {actual_sha}.",
             )
         is_pinned = host_key in PINNED_WASMTIME_ARCHIVES and actual_sha == PINNED_WASMTIME_ARCHIVES[host_key][3]
-        return (explicit_bin, actual_sha, is_pinned)
+        return (explicit_bin, req_sha, is_pinned)
 
     if host_key not in PINNED_WASMTIME_ARCHIVES:
         _fail(
@@ -271,7 +290,27 @@ def ensure_pinned_wasmtime(
             "WASMTIME_BINARY_SHA256_MISMATCH",
             f"Cached Wasmtime SHA-256 mismatch before invocation: expected {expected_exe_sha}, got {actual_exe_sha}.",
         )
-    return (bin_path, actual_exe_sha, True)
+    return (bin_path, expected_exe_sha, True)
+
+
+def run_verified_wasmtime(
+    wasmtime_bin: Path,
+    expected_exe_sha256: str,
+    args: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Re-verify the Wasmtime binary SHA-256 immediately before every subprocess spawn."""
+    if not wasmtime_bin.is_file():
+        _fail("MISSING_WASMTIME_BINARY", f"Wasmtime executable disappeared before invocation: {wasmtime_bin}")
+    actual_sha = _sha256_file(wasmtime_bin)
+    if actual_sha != expected_exe_sha256:
+        _fail(
+            "WASMTIME_BINARY_SHA256_MISMATCH",
+            f"Wasmtime executable SHA-256 changed before invocation: expected {expected_exe_sha256}, got {actual_sha}.",
+        )
+    return subprocess.run([str(wasmtime_bin), *args], cwd=cwd, env=env, capture_output=True, text=True)
 
 
 def resolve_confined_json_out(repo_root: Path, raw_path: str) -> Path:
@@ -333,12 +372,14 @@ def validate_wasi_execution_output(
     combined = f"{stdout}\n{stderr}"
     lower_combined = combined.lower()
     if returncode != 0 or "wasm trap:" in lower_combined or "unreachable" in lower_combined:
+        safe_stderr = _redact_diagnostic(stderr)
+        safe_stdout = _redact_diagnostic(stdout)
         _fail(
             "WASI_RUNTIME_TRAP_OR_NONZERO_EXIT",
-            f"Wasmtime exited with {returncode}; stderr={stderr.strip()!r}; stdout={stdout.strip()!r}",
+            f"Wasmtime exited with {returncode}; stderr={safe_stderr!r}; stdout={safe_stdout!r}",
         )
 
-    # Reject accidental raw hex dumps (Wasm backtraces only appear on traps, already rejected above).
+    # Reject accidental raw hex dumps (>=32 contiguous hex chars) in stdout/stderr.
     hex_match = RAW_HEX_SECRET_RE.search(combined)
     if hex_match is not None:
         _fail(
@@ -395,29 +436,63 @@ def validate_wasi_execution_output(
         or record.get("byte_lengths_verified") != EXPECTED_BYTE_LENGTHS
         or record.get("status") != "PASS"
     ):
-        _fail("INVALID_WASI_PROBE_VALUES", f"Probe invariant check failed: {record!r}")
+        _fail(
+            "INVALID_WASI_PROBE_VALUES",
+            f"Probe invariant check failed: {_redact_diagnostic(json.dumps(record, sort_keys=True))}",
+        )
 
     if record.get("profile") != expected_profile or record.get("rand_core_enabled") is not expected_rand_core:
         _fail(
             "PROBE_ATTRIBUTED_CONFIG_MISMATCH",
             f"Expected profile={expected_profile!r}, rand_core_enabled={expected_rand_core!r}, "
-            f"got profile={record.get('profile')!r}, rand_core_enabled={record.get('rand_core_enabled')!r}.",
+            f"got profile={_redact_diagnostic(str(record.get('profile')))!r}, "
+            f"rand_core_enabled={record.get('rand_core_enabled')!r}.",
         )
 
     return record
 
 
 def validate_negative_trap_probe(*, returncode: int, stdout: str, stderr: str) -> None:
-    lower_err = f"{stdout}\n{stderr}".lower()
+    combined = f"{stdout}\n{stderr}"
+    lower_combined = combined.lower()
+    lower_stderr = stderr.lower()
+    stdout_lines = [ln.strip() for ln in stdout.splitlines()]
+
+    if TRAP_PROBE_RETURNED_MARKER in combined:
+        _fail(
+            "TRAP_PROBE_DID_NOT_TRAP",
+            "`clathrate_oqs_randombytes(NULL, 16)` returned to caller instead of aborting.",
+        )
     if returncode == 0:
         _fail(
             "TRAP_PROBE_DID_NOT_TRAP",
             "Deliberate `CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null` exited with 0 instead of trapping.",
         )
-    if "unreachable" not in lower_err and "wasm trap" not in lower_err and "abort" not in lower_err:
+    if TRAP_PROBE_ENTER_LINE not in stdout_lines:
         _fail(
             "TRAP_PROBE_DID_NOT_TRAP",
-            f"Non-zero exit ({returncode}) lacked Wasm trap/abort diagnostic: stderr={stderr.strip()!r}",
+            f"Process exited ({returncode}) before entering abort_oqs_null probe: "
+            f"stderr={_redact_diagnostic(stderr)!r}; stdout={_redact_diagnostic(stdout)!r}",
+        )
+    if (
+        "panicked" in lower_combined
+        or "rust_begin_unwind" in lower_combined
+        or "entered unreachable code" in lower_combined
+    ):
+        _fail(
+            "TRAP_PROBE_DID_NOT_TRAP",
+            f"Probe trapped via Rust panic rather than `clathrate_oqs_randombytes` abort: "
+            f"stderr={_redact_diagnostic(stderr)!r}",
+        )
+    if (
+        "wasm trap:" not in lower_stderr
+        or "unreachable" not in lower_stderr
+        or "clathrate_oqs_randombytes" not in stderr
+    ):
+        _fail(
+            "TRAP_PROBE_DID_NOT_TRAP",
+            f"Non-zero exit ({returncode}) lacked `clathrate_oqs_randombytes` Wasm `unreachable` trap backtrace: "
+            f"stderr={_redact_diagnostic(stderr)!r}",
         )
 
 
@@ -490,14 +565,22 @@ def run_live_wasi_suite(
         expected_explicit_sha256=explicit_wasmtime_sha256,
     )
 
-    ver_res = subprocess.run([str(wasmtime_bin), "--version"], cwd=repo_root, capture_output=True, text=True)
+    ver_res = run_verified_wasmtime(
+        wasmtime_bin,
+        wasmtime_sha256,
+        ["--version"],
+        cwd=repo_root,
+    )
     if ver_res.returncode != 0:
-        _fail("WASMTIME_VERSION_FAILED", f"`wasmtime --version` failed: {ver_res.stderr.strip()}")
+        _fail(
+            "WASMTIME_VERSION_FAILED",
+            f"`wasmtime --version` failed: {_redact_diagnostic(ver_res.stderr)}",
+        )
     wasmtime_version_line = ver_res.stdout.strip()
     if is_pinned and not wasmtime_version_line.startswith(PINNED_WASMTIME_CLI_PREFIX):
         _fail(
             "WASMTIME_VERSION_MISMATCH",
-            f"Expected `{PINNED_WASMTIME_CLI_PREFIX}...`, got {wasmtime_version_line!r}.",
+            f"Expected `{PINNED_WASMTIME_CLI_PREFIX}...`, got {_redact_diagnostic(wasmtime_version_line)!r}.",
         )
 
     matrix: list[tuple[bool, bool]] = [
@@ -522,8 +605,13 @@ def run_live_wasi_suite(
 
         env = dict(os.environ)
         env.pop("CLATHRATE_WASI_TRAP_PROBE", None)
-        run_cmd = [str(wasmtime_bin), "run", "--", str(wasm_path), "--test-threads=1", "--nocapture"]
-        run_res = subprocess.run(run_cmd, cwd=repo_root, env=env, capture_output=True, text=True)
+        run_res = run_verified_wasmtime(
+            wasmtime_bin,
+            wasmtime_sha256,
+            ["run", "--", str(wasm_path), "--test-threads=1", "--nocapture"],
+            cwd=repo_root,
+            env=env,
+        )
         probe = validate_wasi_execution_output(
             returncode=run_res.returncode,
             stdout=run_res.stdout,
@@ -544,17 +632,20 @@ def run_live_wasi_suite(
         _fail("MISSING_WASI_TEST_ARTIFACT", "Missing release WASI component for negative trap check.")
 
     # Verify live WebAssembly `unreachable` trap detection on `clathrate_oqs_randombytes(NULL, 16)`.
-    trap_cmd = [
-        str(wasmtime_bin),
-        "run",
-        "--env",
-        "CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null",
-        "--",
-        str(release_default_wasm),
-        "--test-threads=1",
-        "--nocapture",
-    ]
-    trap_res = subprocess.run(trap_cmd, cwd=repo_root, capture_output=True, text=True)
+    trap_res = run_verified_wasmtime(
+        wasmtime_bin,
+        wasmtime_sha256,
+        [
+            "run",
+            "--env",
+            "CLATHRATE_WASI_TRAP_PROBE=abort_oqs_null",
+            "--",
+            str(release_default_wasm),
+            "--test-threads=1",
+            "--nocapture",
+        ],
+        cwd=repo_root,
+    )
     validate_negative_trap_probe(
         returncode=trap_res.returncode,
         stdout=trap_res.stdout,
@@ -726,43 +817,118 @@ def run_self_tests(repo_root: Path) -> int:
     )
     cases += 1
 
-    # 8. Accidental raw secret hex output (>=32 hex chars) fails closed.
-    leaked_stdout = valid_stdout + "raw_bytes=" + ("ab" * 16) + "\n"
-    _expect_category(
-        lambda: validate_wasi_execution_output(
+    # 8. Accidental raw secret hex output (>=32 hex chars) fails closed without echoing the secret.
+    secret_marker = "ab" * 16
+    leaked_stdout = valid_stdout + "raw_bytes=" + secret_marker + "\n"
+    try:
+        validate_wasi_execution_output(
             returncode=0,
             stdout=leaked_stdout,
             stderr="",
             expected_profile="release",
             expected_rand_core=True,
-        ),
-        "SECRET_MATERIAL_LEAK_DETECTED",
-    )
+        )
+        raise RuntimeError("expected SECRET_MATERIAL_LEAK_DETECTED")
+    except WasiRunnerError as exc:
+        if exc.category != "SECRET_MATERIAL_LEAK_DETECTED" or secret_marker in str(exc):
+            raise RuntimeError(f"secret leak check failed or echoed secret: {exc}") from exc
     cases += 1
 
-    # 9. Negative trap probe validation accepts real trap and rejects exit 0 / silent exit.
+    # 9. Non-zero exit / trap diagnostics redact >=32-hex substrings from stdout and stderr.
+    try:
+        validate_wasi_execution_output(
+            returncode=1,
+            stdout=f"dump={secret_marker}",
+            stderr=f"err={secret_marker}",
+            expected_profile="release",
+            expected_rand_core=True,
+        )
+        raise RuntimeError("expected WASI_RUNTIME_TRAP_OR_NONZERO_EXIT")
+    except WasiRunnerError as exc:
+        if (
+            exc.category != "WASI_RUNTIME_TRAP_OR_NONZERO_EXIT"
+            or secret_marker in str(exc)
+            or "[REDACTED_HEX]" not in str(exc)
+        ):
+            raise RuntimeError(f"failure diagnostic failed to redact hex secret: {exc}") from exc
+    cases += 1
+
+    # 10. Negative trap probe accepts only genuine `clathrate_oqs_randombytes` abort traps and
+    #     rejects returned callbacks, Rust test panics/`unreachable!()`, CLI errors, and hex leaks.
+    valid_trap_stdout = f"\nrunning 1 test\ntest x ...\n{TRAP_PROBE_ENTER_LINE}\n"
+    valid_trap_stderr = (
+        "Error: failed to run main module\n"
+        "    0: 0x5fb79 - mod.wasm!abort\n"
+        "    1: 0x431f4 - mod.wasm!clathrate_oqs_randombytes\n"
+        "    2: wasm trap: wasm `unreachable` instruction executed\n"
+    )
     validate_negative_trap_probe(
         returncode=134,
-        stdout="",
-        stderr="wasm trap: wasm `unreachable` instruction executed",
+        stdout=valid_trap_stdout,
+        stderr=valid_trap_stderr,
     )
     _expect_category(
-        lambda: validate_negative_trap_probe(returncode=0, stdout="ok", stderr=""),
+        lambda: validate_negative_trap_probe(returncode=0, stdout=valid_trap_stdout, stderr=""),
         "TRAP_PROBE_DID_NOT_TRAP",
     )
     _expect_category(
-        lambda: validate_negative_trap_probe(returncode=2, stdout="", stderr="bad cli flag"),
+        lambda: validate_negative_trap_probe(
+            returncode=134,
+            stdout=f"{valid_trap_stdout}{TRAP_PROBE_RETURNED_MARKER} abort_oqs_null\n",
+            stderr=valid_trap_stderr,
+        ),
         "TRAP_PROBE_DID_NOT_TRAP",
     )
+    _expect_category(
+        lambda: validate_negative_trap_probe(
+            returncode=134,
+            stdout=valid_trap_stdout,
+            stderr="panicked at tests/wasi.rs:10: internal error: entered unreachable code\n" + valid_trap_stderr,
+        ),
+        "TRAP_PROBE_DID_NOT_TRAP",
+    )
+    _expect_category(
+        lambda: validate_negative_trap_probe(
+            returncode=134,
+            stdout="running 1 test\n",
+            stderr=valid_trap_stderr,
+        ),
+        "TRAP_PROBE_DID_NOT_TRAP",
+    )
+    _expect_category(
+        lambda: validate_negative_trap_probe(
+            returncode=134,
+            stdout=valid_trap_stdout,
+            stderr="wasm trap: wasm `unreachable` instruction executed\n",
+        ),
+        "TRAP_PROBE_DID_NOT_TRAP",
+    )
+    try:
+        validate_negative_trap_probe(returncode=2, stdout="", stderr=f"bad cli flag {secret_marker}")
+        raise RuntimeError("expected TRAP_PROBE_DID_NOT_TRAP")
+    except WasiRunnerError as exc:
+        if exc.category != "TRAP_PROBE_DID_NOT_TRAP" or secret_marker in str(exc):
+            raise RuntimeError(f"trap probe failure echoed unredacted secret: {exc}") from exc
     cases += 1
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
 
-        # 10. Explicit binary SHA-256 verification catches tampered binary.
+        # 11. Explicit --wasmtime-bin requires a SHA-256 pin and rejects tampered binaries.
         fake_bin = tmp_dir / "wasmtime-fake"
-        fake_bin.write_bytes(b"#!/bin/sh\necho fake\n")
+        fake_bin.write_bytes(b"#!/bin/sh\necho 'wasmtime 52.0.1'\n")
+        if os.name != "nt":
+            fake_bin.chmod(0o755)
         good_sha = _sha256_file(fake_bin)
+        saved_env_sha = os.environ.pop("CLATHRATE_WASMTIME_SHA256", None)
+        try:
+            _expect_category(
+                lambda: ensure_pinned_wasmtime(repo_root, fake_bin, expected_explicit_sha256=None),
+                "MISSING_WASMTIME_SHA256_PIN",
+            )
+        finally:
+            if saved_env_sha is not None:
+                os.environ["CLATHRATE_WASMTIME_SHA256"] = saved_env_sha
         resolved_bin, resolved_sha, _ = ensure_pinned_wasmtime(
             repo_root,
             fake_bin,
@@ -780,7 +946,18 @@ def run_self_tests(repo_root: Path) -> int:
         )
         cases += 1
 
-        # 11. Archive traversal (`../escape`) is rejected before extraction.
+        # 12. Per-invocation SHA-256 verification catches post-check binary tampering before spawn.
+        mut_bin = tmp_dir / "wasmtime-mut"
+        mut_bin.write_bytes(b"initial-verified-payload\n")
+        mut_sha = _sha256_file(mut_bin)
+        mut_bin.write_bytes(b"tampered-after-initial-check\n")
+        _expect_category(
+            lambda: run_verified_wasmtime(mut_bin, mut_sha, ["--version"], cwd=tmp_dir),
+            "WASMTIME_BINARY_SHA256_MISMATCH",
+        )
+        cases += 1
+
+        # 13. Archive traversal (`../escape`) is rejected before extraction.
         bad_tar = tmp_dir / "bad.tar.xz"
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:xz") as tf:
@@ -795,7 +972,7 @@ def run_self_tests(repo_root: Path) -> int:
         )
         cases += 1
 
-        # 12. Archive symlink member is rejected before extraction.
+        # 14. Archive symlink member is rejected before extraction.
         sym_tar = tmp_dir / "sym.tar.xz"
         buf_sym = io.BytesIO()
         with tarfile.open(fileobj=buf_sym, mode="w:xz") as tf:
@@ -810,7 +987,7 @@ def run_self_tests(repo_root: Path) -> int:
         )
         cases += 1
 
-        # 13. Cargo JSONL artifact parser requires a single existing `.wasm` test binary.
+        # 15. Cargo JSONL artifact parser requires a single existing `.wasm` test binary.
         fake_wasm = tmp_dir / "wasi_preview2_runtime-1234.wasm"
         fake_wasm.write_bytes(b"\x00asm\x01\x00\x00\x00")
         good_jsonl = json.dumps(
@@ -829,7 +1006,7 @@ def run_self_tests(repo_root: Path) -> int:
         )
         cases += 1
 
-        # 14. Output path confinement allows `target/` or temp and rejects tracked repo dirs.
+        # 16. Output path confinement allows `target/` or temp and rejects tracked repo dirs.
         ok_out = resolve_confined_json_out(repo_root, "target/wasi-preview2/summary.json")
         if not ok_out.resolve().parent.is_relative_to((repo_root / "target").resolve()):
             raise RuntimeError("expected target/ path confinement")
@@ -868,7 +1045,7 @@ def main(argv: list[str] | None = None) -> int:
         "--wasmtime-sha256",
         type=str,
         default=None,
-        help="Expected SHA-256 hex digest when --wasmtime-bin is supplied.",
+        help="Required 64-hex SHA-256 digest when --wasmtime-bin is outside target/wasmtime-bin.",
     )
     parser.add_argument(
         "--json-out",

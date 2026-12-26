@@ -4,7 +4,7 @@
 
 - Added WASI Preview 2 (`wasm32-wasip2`) runtime integration coverage in CI via
   [`clathrate-ffi/tests/wasi_preview2_runtime.rs`](clathrate-ffi/tests/wasi_preview2_runtime.rs)
-  and [`tools/wasi_preview2_runner.py`](tools/wasi_preview2_runner.py) (`14`
+  and [`tools/wasi_preview2_runner.py`](tools/wasi_preview2_runner.py) (`16`
   `-BOO` self-tests, SHA-256-verified Wasmtime `v52.0.1` archive and cached
   executable checks across `debug`/`release` and default/`--no-default-features`
   builds, plus live `abort_oqs_null` WebAssembly `unreachable` trap detection),

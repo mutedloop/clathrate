@@ -341,7 +341,7 @@ python3 -BOO tools/wasi_preview2_runner.py --run --wasmtime-bin /path/to/wasmtim
   whether the host's `wasi:clocks/monotonic-clock` passes
   `probe_timer_granularity`; hosts with coarse or virtualized clocks disable
   `CpuJitterSource` and cause `ClathrateRbgConfig::strict_hybrid()`
-  (`CLATHRATE_FLAG_STRICT_HYBRID`) to fail closed (`MissingPhysicalSource` /
+  (`CLATHRATE_FLAG_STRICT_HYBRID`) to fail closed (`PhysicalSourceRequired` /
   `QuorumNotMet`).
 - **`panic = "abort"` trap behavior**: `wasm32-wasip2` compiles with
   `panic = "abort"`, so panics and `abort()` become WebAssembly `unreachable`
