@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Added Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) runtime integration
+  coverage in CI via
+  [`clathrate-ffi/tests/browser_wasm_runtime.rs`](clathrate-ffi/tests/browser_wasm_runtime.rs)
+  and [`tools/browser_wasm_runner.py`](tools/browser_wasm_runner.py) (`21`
+  `-BOO` self-tests, SHA-256-verified `wasm-bindgen 0.2.130 --target web` CLI
+  and `playwright-core 1.66.1` / Headless Chromium `161.0.8219.4` execution
+  across `debug`/`release` and default/`--no-default-features` consumer builds
+  plus standalone `cdylib` `clathrate.wasm`, covering `WebAssembly.instantiateStreaming`,
+  sentinel-guarded draws up to `65,600 B`, direct JS linear-memory `clathrate_*`
+  calls, controlled missing/throwing/mid-session-degraded WebCrypto fixtures,
+  pre-abort buffer zeroization + V8 `WebAssembly.RuntimeError: unreachable`
+  stack verification, and negative HTTP-404 load rejection) (`#22`).
+
 - Added WASI Preview 2 (`wasm32-wasip2`) runtime integration coverage in CI via
   [`clathrate-ffi/tests/wasi_preview2_runtime.rs`](clathrate-ffi/tests/wasi_preview2_runtime.rs)
   and [`tools/wasi_preview2_runner.py`](tools/wasi_preview2_runner.py) (`18`
