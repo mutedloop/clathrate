@@ -82,6 +82,15 @@ mod wasi_p2 {
         }
     }
 
+    fn assert_all_zero(buf: &[u8], context: &str) {
+        if let Some(idx) = buf.iter().position(|&b| b != 0) {
+            panic!(
+                "{context}: expected zeroized buffer of len {}, found non-zero byte at index {idx}",
+                buf.len()
+            );
+        }
+    }
+
     fn verify_guarded_fill<F>(req_len: usize, mut op: F)
     where
         F: FnMut(&mut [u8]) -> Result<(), ClathrateRbgError>,
@@ -133,10 +142,7 @@ mod wasi_p2 {
         let mut hw_src = CpuHwRngSource::new();
         let mut hw_buf = [0xEEu8; 16];
         assert_eq!(hw_src.pull_raw_bytes(&mut hw_buf), Err(SourceReadError));
-        assert_eq!(
-            hw_buf, [0u8; 16],
-            "failed CpuHwRngSource read must zeroize caller buffer"
-        );
+        assert_all_zero(&hw_buf, "failed CpuHwRngSource read");
 
         // Unsupported feature 2: Strict OS page locking (`mlock`/`VirtualLock`) is unavailable in WASM linear memory.
         let strict_cfg = ClathrateRbgConfig {
@@ -242,10 +248,7 @@ mod wasi_p2 {
                 max: MAX_ALPHA_BYTES,
             })
         );
-        assert_eq!(
-            dirty, [0u8; 32],
-            "oversized alpha failure must zeroize output buffer"
-        );
+        assert_all_zero(&dirty, "oversized alpha ClathrateRbg256::generate");
         assert_eq!(rbg256.reseed_count(), reseeds_before_err);
 
         assert_eq!(
@@ -264,7 +267,7 @@ mod wasi_p2 {
                 max: MAX_ALPHA_BYTES,
             }))
         );
-        assert_eq!(global_dirty, [0u8; 32]);
+        assert_all_zero(&global_dirty, "oversized alpha global_fill_with_alpha");
 
         // Recovery after rejected requests on both isolated engine and global pool.
         verify_guarded_fill(32, |dst| rbg256.generate(dst, &max_alpha));
@@ -470,7 +473,7 @@ mod wasi_p2 {
             },
             CLATHRATE_ERR_ALPHA_TOO_LONG
         );
-        assert_eq!(c_dirty, [0u8; 32]);
+        assert_all_zero(&c_dirty, "oversized alpha clathrate_generate");
 
         c_dirty.fill(0xAB);
         assert_eq!(
@@ -479,7 +482,7 @@ mod wasi_p2 {
             },
             CLATHRATE_ERR_NULL_PTR
         );
-        assert_eq!(c_dirty, [0u8; 32]);
+        assert_all_zero(&c_dirty, "null alpha clathrate_generate");
 
         assert_eq!(
             unsafe { clathrate_generate(h256, ptr::null_mut(), 16, ptr::null(), 0) },
