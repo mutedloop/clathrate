@@ -43,6 +43,7 @@ jobs:
           python3 -BOO tools/s8_audit_verifier.py --self-test
           python3 -BOO tools/dependency_policy_audit.py --self-test
           python3 -BOO tools/wasi_preview2_runner.py --self-test
+          python3 -BOO tools/browser_wasm_runner.py --self-test
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)
@@ -158,6 +159,13 @@ jobs:
         run: |
           cargo check --locked -p clathrate-core --target wasm32-unknown-unknown --all-features
           cargo clippy --locked -p clathrate-ffi --target wasm32-unknown-unknown --features wasm-js -- -D warnings
+          cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --target wasm32-unknown-unknown --features wasm-js -- -D warnings
+          cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --no-default-features --features wasm-js --target wasm32-unknown-unknown -- -D warnings
+      - name: Run Browser WASM integration tests in Headless Chromium (wasm32-unknown-unknown + wasm-js)
+        timeout-minutes: 15
+        run: |
+          python3 -BOO tools/browser_wasm_runner.py --self-test
+          python3 -BOO tools/browser_wasm_runner.py --run --json-out target/browser-wasm/summary.json
 
   address-sanitizer:
     name: AddressSanitizer (Linux x86_64)

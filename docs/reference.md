@@ -48,13 +48,13 @@ reconciliation after the frozen S8 baseline, see the
 | macOS `ARM64` (`aarch64-apple-darwin`) | Non-blocking scheduled and manually dispatchable GitHub-hosted Apple Silicon workflow ([`macos-arm64.yml`](../.github/workflows/macos-arm64.yml) on `refs/heads/main`, asserting native `Darwin arm64` / `aarch64-apple-darwin` with `proc_translated=0`, workspace Clippy, debug & release workspace tests, `--no-default-features`, `check_examples.sh`, and deterministic C `leancrypto` differential tests; prior hosted `macos-15` execution on `main` in [run `50756186250`](https://github.com/mutedloop/clathrate/actions/runs/50756186250)), plus local native Apple M3 Pro (`Mac15,6`, `hw.optional.arm.FEAT_RNG=0` **`UNSUPPORTED`** negative-path verified) historical S1–S8 assurance campaign; intentionally kept outside required PR merge checks | Live `FEAT_RNG` (`RNDRRS`) silicon (`#24`), other Apple/ARM64 hosts, and silicon side-channel measurements |
 | Windows `x86_64` (`x86_64-pc-windows-msvc`) | Required Windows MSVC CI (workspace Clippy and locked workspace test suite including `ProcessPrng`, `VirtualLock`, `QPC`, and `cl.exe` C11/C++17/C++20 `staticlib` & `clathrate.dll` ABI consumers) + opt-in `RDSEED` compatibility **`PASS`** on `Windows Server 2025` / `AMD64 Family 25` (`32/32` `8 B` debug/release in [run `51277187410`](https://github.com/mutedloop/clathrate/actions/runs/51277187410)) | Physical TRNG lab entropy qualification (`ENT-03`) and Windows ASan |
 | WASI Preview 2 (`wasm32-wasip2`) | Required Linux `x86_64` CI (`Bare-Metal no_std & WASM Targets` in [`ci.yml`](../.github/workflows/ci.yml)): workspace and integration-consumer Clippy (`-D warnings`) plus [`wasi_preview2_runner.py`](../tools/wasi_preview2_runner.py) executing [`wasi_preview2_runtime.rs`](../clathrate-ffi/tests/wasi_preview2_runtime.rs) inside SHA-256-verified Wasmtime `v52.0.1` across `(debug \| release) x (rand-core \| --no-default-features)` (`wasi:random/random`, `0`/`1`/`32`/`256`/`4096 B` draws, steady-state `reseed_count` amortization, `clathrate_*` C ABI, `AlphaTooLong` & `MemoryLockRefused` error contracts, and live `abort_oqs_null` Wasm `unreachable` trap verification) | OS page locking (`mlock`), hardware TRNG (`RDSEED`/`RNDRRS`), OS threads/`fork()`, and automatic linear-memory snapshot-restore detection are unsupported in WASI Preview 2 (see [WASI Preview 2 limits](#wasi-preview-2-runtime-integration-checks-and-unsupported-features)) |
+| Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) | Required Linux `x86_64` CI (`Bare-Metal no_std & WASM Targets` in [`ci.yml`](../.github/workflows/ci.yml)): `clathrate-core` `cargo check`, `clathrate-ffi` and integration-consumer Clippy (`-D warnings`), plus [`browser_wasm_runner.py`](../tools/browser_wasm_runner.py) binding [`browser_wasm_runtime.rs`](../clathrate-ffi/tests/browser_wasm_runtime.rs) (`(debug \| release) x (rand-core \| --no-default-features)`) and standalone `cdylib` `clathrate.wasm` with SHA-256-verified `wasm-bindgen 0.2.130 --target web` and executing 9 isolated browser-context scenarios per leg inside Headless Chromium `161.0.8219.4` (`playwright-core 1.66.1`, `chromium-headless-shell v1260`) over HTTP (`WebAssembly.instantiateStreaming`, `0`/`1`/`32`/`256`/`4096`/`65600 B` draws, direct JS linear-memory `clathrate_*` calls, controlled `crypto === undefined` / missing `getRandomValues` / throwing `DOMException` / mid-session degradation & recovery fixtures, `clathrate_oqs_randombytes` zeroize + `WebAssembly.RuntimeError: unreachable` trap checks, and negative HTTP-404 load rejection) | Non-Chromium engines (Firefox SpiderMonkey, WebKit/Safari), Web Workers / `+atomics` shared-memory builds, and physical/wall-clock features (`LockPolicy::Strict`, `CpuHwRngSource`, `CpuJitterSource`, `strict_hybrid`, `reseed_interval`, snapshot detection; see [browser WASM limits](#browser-wasm-runtime-integration-checks-webcrypto-failure-fixtures-and-coverage-limits)) |
 
 ### Cross-compiled static and disassembly checks (no target runtime execution)
 
 | Target | Cross-compiled check in Ubuntu CI | Missing runtime evidence |
 | --- | --- | --- |
 | Android (`target_os = "android"`) | Shares `cfg(any(target_os = "linux", target_os = "android"))` source paths in `clathrate-sys` (not cross-compiled in CI) | Android toolchain build and target runtime execution |
-| Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) | `clathrate-core` `cargo check` and `clathrate-ffi --features wasm-js` Clippy cross-check | Headless browser runtime & WebCrypto failure-path execution (`#22`) |
 | Cortex-M4F (`thumbv7em-none-eabihf`) | `clathrate-core` `#![no_std]` Clippy cross-check and `keccak_f1600` release disassembly audit | Actual MCU/emulator execution, entropy source integration, hardware timing, and lifecycle |
 
 The [CI workflow](../.github/workflows/ci.yml) enforces all `11` build/test jobs across
@@ -358,3 +358,101 @@ python3 -BOO tools/wasi_preview2_runner.py --run --wasmtime-bin /path/to/wasmtim
   reinitialization or reseeding on restore, and `--features wasm-js` applies
   only to `wasm32-unknown-unknown` browser hosts rather than WASI
   (`wasi:random/random`).
+
+## Browser WASM runtime integration checks, WebCrypto failure fixtures, and coverage limits
+
+In [CI](../.github/workflows/ci.yml) (`Bare-Metal no_std & WASM Targets`),
+[`browser_wasm_runner.py`](../tools/browser_wasm_runner.py) compiles both the
+locked [`browser_wasm_runtime.rs`](../clathrate-ffi/tests/browser_wasm_runtime.rs)
+integration consumer (`(debug | release) x (rand-core | --no-default-features)`
+with `--features wasm-js`) and the standalone production `cdylib`
+(`clathrate.wasm`), binds them with SHA-256-verified
+[`wasm-bindgen` `0.2.130`](https://github.com/wasm-bindgen/wasm-bindgen/releases/tag/0.2.130)
+(`--target web`), serves them from a loopback `127.0.0.1` HTTP server with
+`Content-Type: application/wasm` (`WebAssembly.instantiateStreaming`), and runs
+them in real Headless Chromium `161.0.8219.4` (`chromium-headless-shell`
+revision `1260`) via SHA-256-verified zero-dependency `playwright-core` `1.66.1`:
+
+- **Healthy functional & linear-memory scope**: Exercises `ClathrateRbg256`,
+  `ClathrateRbg512`, `new_lazy`, `GlobalClathrateRbg`, `ClathrateRng*`,
+  `rand_core` 0.10 traits, and direct JavaScript calls to exported `clathrate_*`
+  C ABI functions across `0`, `1`, `32`, `256`, `4096`, and `65,600`-byte
+  sentinel-guarded buffers (crossing WebCrypto's `65,536`-byte per-call
+  `getRandomValues` quota via `getrandom` `0.4.4` chunking), call-limit
+  auto-reseeding, explicit `reseed_with_alpha`, `generate_pr`, `AlphaTooLong`
+  zeroization, and post-error recovery while counting live
+  `globalThis.crypto.getRandomValues` invocations.
+- **Controlled WebCrypto unavailability & exception fixtures**: Uses isolated
+  browser contexts (`context.addInitScript`) to verify fail-closed error
+  propagation (`SysError::OsEntropyUnavailable`, `SourceReadError` + buffer
+  zeroization, `HealthError::SourceReadFailed`, `HealthError::QuorumNotMet`, and
+  `CLATHRATE_ERR_ENTROPY_HEALTH = -5`) with zero insecure fallback when:
+  1. `globalThis.crypto` is `undefined`,
+  2. `globalThis.crypto.getRandomValues` is missing,
+  3. `globalThis.crypto.getRandomValues` throws a `DOMException` (`OperationError`), and
+  4. `getRandomValues` begins throwing mid-session after successful
+     initialization (verifying `reseed_with_alpha`, `generate_pr`, call-limit
+     auto-reseed, and C handle reseed/PR fail closed and zeroize outputs, then
+     recover cleanly once `getRandomValues` stops throwing).
+- **Visibility of failed loads, exceptions, traps, and skipped scenarios**:
+  Fails closed on any uncaught `pageerror`, `console.error`, unexpected HTTP
+  `404`/`500`, `0` WebCrypto calls, or skipped scenario; verifies V8
+  `WebAssembly.RuntimeError: unreachable` traps with exact
+  `clathrate_oqs_randombytes` -> `abort` stack frames on both null pointers and
+  WebCrypto-unavailable entropy failure (confirming pre-abort buffer
+  zeroization in Wasm linear memory); and runs a dedicated negative HTTP-404
+  `.wasm` load probe. The runner checks the standalone return codes and
+  HTTP counts independently of the reported pass flags. Browser evaluations
+  have a 30-second deadline and the Node driver has a five-minute deadline.
+  Failure diagnostics omit guest and browser text.
+
+### Reproduce locally
+
+Requires stable Rust (`wasm32-unknown-unknown`), Python 3.11+, and Node.js 20+.
+The offline self-test runs the actual V8 stack parser in Node. The live run
+checks the complete Playwright package against a file manifest digest derived
+from the pinned npm archive, including on cache hits. The default Headless
+Shell executable must match the platform SHA-256 from Chrome for Testing.
+Explicit browser overrides require a supplied digest and must also report
+version `161.0.8219.4`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo check --locked -p clathrate-core --target wasm32-unknown-unknown --all-features
+cargo clippy --locked -p clathrate-ffi --target wasm32-unknown-unknown --features wasm-js -- -D warnings
+cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --target wasm32-unknown-unknown --features wasm-js -- -D warnings
+cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --no-default-features --features wasm-js --target wasm32-unknown-unknown -- -D warnings
+python3 -BOO tools/browser_wasm_runner.py --self-test
+python3 -BOO tools/browser_wasm_runner.py --run --json-out target/browser-wasm/summary.json
+
+# Optional offline overrides with mandatory 64-hex SHA-256 pins:
+python3 -BOO tools/browser_wasm_runner.py --run \
+  --wasm-bindgen-bin /path/to/wasm-bindgen --wasm-bindgen-sha256 <64-hex-sha256> \
+  --chromium-bin /path/to/chromium --chromium-sha256 <64-hex-sha256>
+```
+
+### Browser coverage limits and unsupported features
+
+- **Browser engine scope**: CI executes Headless Chromium `161.0.8219.4`
+  (V8 / Blink) on Linux `x86_64`. Firefox (SpiderMonkey), WebKit/Safari
+  (JavaScriptCore), Web Workers / Service Workers, and `+atomics`
+  `SharedArrayBuffer` builds (`js_sys::Uint8Array` bounce-buffer path in
+  `getrandom`) are not executed in CI.
+- **No physical sources, `strict_hybrid`, `LockPolicy::Strict`, or wall-clock reseed timer**:
+  On `wasm32-unknown-unknown`, `CpuHwRngSource` (`RDSEED`/`RNDRRS`) and
+  `CpuJitterSource` (`sample_high_res_timer() == None`) are unavailable, so
+  `ClathrateRbgConfig::strict_hybrid()` (`CLATHRATE_FLAG_STRICT_HYBRID`) and
+  `require_physical_source: true` always fail closed (`QuorumNotMet` /
+  `PhysicalSourceRequired` / `CLATHRATE_ERR_ENTROPY_HEALTH`), and security
+  relies entirely on the browser's `globalThis.crypto.getRandomValues` CSPRNG.
+  `LockPolicy::Strict` fails closed (`PageError::MemoryLockRefused`), and
+  `monotonic_seconds()` returns `None` so automatic reseeding is governed by
+  `max_calls_between_reseeds` and `max_bytes_between_reseeds` rather than
+  `reseed_interval`.
+- **`panic = "abort"` and `WebAssembly.RuntimeError` traps**: Panics and
+  `std::process::abort()` compile to WebAssembly `unreachable` instructions,
+  surfacing in JavaScript as `WebAssembly.RuntimeError: unreachable`. A trap
+  ends the current call, not necessarily the instance. Discard the affected
+  instance and its outputs after an abort. Prefer fallible Rust APIs and checked
+  `clathrate_*` C functions over `ClathrateRng` / `clathrate_oqs_randombytes` /
+  `clathrate_rng_*` in browser applications.
