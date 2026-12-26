@@ -172,10 +172,12 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-ffi/tests/ffi_lifecycle_and_cpp_abi.rs": "91c776e553c030d4bd6353e3f04e370a43e439e6774a0ef99892502a5e766dc7",
     "clathrate-ffi/tests/valgrind_timecop.c": "fb5dd25704963ac113d5c936c5d3f80a423d4267f36aaeeca6b7fcb80f801cf2",
     "clathrate-ffi/tests/valgrind_timecop_conditioning.rs": "24e9ed9afa1107e6d9af3ca0fefaa545c7777e1204ad0754ef78aa017ac335c7",
+    "clathrate-ffi/tests/wasi_preview2_runtime.rs": "d5c35ed26143397bb04df31efccd14438c5bd8b6918a6108b869f7de33e4e4da",
     "clathrate-sys/Cargo.toml": "e80706cdd11228313e3ed24bbd81cc6966e11d4de9d65c004529aef376d2aa04",
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
+    "clathrate-sys/src/platform.rs": "977f7f9826e5a8928ac2687f8c7f866dce6d2e7d3858a5319def4782fcbcafd0",
     "clathrate-sys/tests/entropy_source_model.rs": "be59281b959e0200f4aa00e791e03e9ddebc581d4aa09d468282d221ce049f68",
     "clathrate-sys/tests/hardware_rng_compatibility.rs": "a7bbb03aab3ebfcc22f5bf155be4a828dcec92cf8c8ce54dac3078a3740959c7",
     "clathrate-sys/tests/vmgenid_snapshot_probe.rs": "5b137c67eedc53ef4a79bc0fbe185c2874a3ac7e7e22e22b076b958a54b076e2",
@@ -201,6 +203,7 @@ DOCUMENTED_SOURCE_PINS = {
     "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
+    "tools/wasi_preview2_runner.py": "f9e09741b73a676f12f9300c44c297f2a2e136b2a4576d23b795810a7a088387",
 }
 NOTICE_PINS = {
     "NOTICE": "030d689b4f4c8bbe7f8680dff1313c14485e0e45dd6c0d34f5cae290337d365b",

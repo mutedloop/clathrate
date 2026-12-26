@@ -42,6 +42,7 @@ jobs:
           bash tools/check_examples.sh
           python3 -BOO tools/s8_audit_verifier.py --self-test
           python3 -BOO tools/dependency_policy_audit.py --self-test
+          python3 -BOO tools/wasi_preview2_runner.py --self-test
       - name: Clippy (-D warnings)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace test suite (KATs, SP 800-90B, fork/wipe, C ABI)
@@ -145,7 +146,14 @@ jobs:
       - name: Verify pure no_std build on Cortex-M4F (thumbv7em-none-eabihf)
         run: cargo clippy --locked -p clathrate-core --target thumbv7em-none-eabihf --all-features -- -D warnings
       - name: Verify WASI Preview 2 build (wasm32-wasip2)
-        run: cargo clippy --locked --workspace --target wasm32-wasip2 -- -D warnings
+        run: |
+          cargo clippy --locked --workspace --target wasm32-wasip2 -- -D warnings
+          cargo clippy --locked -p clathrate-ffi --test wasi_preview2_runtime --target wasm32-wasip2 -- -D warnings
+          cargo clippy --locked -p clathrate-ffi --test wasi_preview2_runtime --no-default-features --target wasm32-wasip2 -- -D warnings
+      - name: Run WASI Preview 2 integration tests in pinned Wasmtime (wasm32-wasip2)
+        run: |
+          python3 -BOO tools/wasi_preview2_runner.py --self-test
+          python3 -BOO tools/wasi_preview2_runner.py --run --json-out target/wasi-preview2/summary.json
       - name: Verify Browser WASM build (wasm32-unknown-unknown + wasm-js)
         run: |
           cargo check --locked -p clathrate-core --target wasm32-unknown-unknown --all-features

@@ -533,10 +533,7 @@ mod imp {
         fn protect_state_memory(_ptr: *mut u8, _len: usize) {}
 
         fn execution_context_token() -> [u8; 24] {
-            let mut token = [0u8; 24];
-            let stack_marker = (&raw const token as usize) as u64;
-            token[0..8].copy_from_slice(&stack_marker.to_le_bytes());
-            token
+            [0u8; 24]
         }
     }
 }
