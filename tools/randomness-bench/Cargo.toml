@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "clathrate-randomness-bench"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+
+[dependencies]
+clathrate-rng = { path = "../../clathrate-rng" }
+getrandom = "=0.4.4"
+rand = { version = "=0.10.5", default-features = false, features = ["thread_rng"] }

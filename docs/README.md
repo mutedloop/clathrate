@@ -13,6 +13,7 @@ For a first program, choose [Rust](../README.md#rust) or
 | React to a failed request | [Error handling](guides.md#handling-failure) |
 | Use a process pool or restore a VM | [Fork and restore](security.md#fork-and-restore) |
 | Connect a C library | [C ABI and liboqs](../clathrate-ffi/README.md) |
+| Try the browser WebAssembly API | [Browser WASM quickstart](../examples/browser-wasm/README.md) |
 | Work without an OS | [Embedded integration](../clathrate-core/README.md) |
 | Check a target or Cargo feature | [Build reference](reference.md) |
 

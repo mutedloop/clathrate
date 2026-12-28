@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "clathrate-browser-quickstart"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clathrate-rng = { path = "../../clathrate-rng", features = ["wasm-js"] }
+wasm-bindgen = "=0.2.130"

@@ -35,3 +35,32 @@ cargo bench --locked -p clathrate-sys --bench rbg_vs_os -- \
 One run is not a reproduction of the full campaign. See the
 [performance report](PERFORMANCE_BASELINE_S7_REPORT.md) for repetitions,
 uncertainty, memory measurements and separate default-reseed runs.
+
+## Compare public APIs on your host
+
+Run the isolated [comparison tool](../tools/randomness-bench/Cargo.toml).
+It does not add dependencies to any distributed Clathrate crate:
+
+```sh
+cargo run --locked --release --manifest-path tools/randomness-bench/Cargo.toml \
+  --target-dir target/randomness-bench
+```
+
+The comparison covers Clathrate's shared pool (`clathrate_rng::fill`),
+`rand`'s buffered, thread-local `ThreadRng`, and `getrandom::fill`.
+For each API and byte count (64 and 4,096), the tool reports two medians
+over 31 fresh processes:
+
+- **First request:** measures the first call inside the process, including
+  lazy generator or backend initialization and `rand::rng()` acquisition,
+  but not process startup or buffer allocation.
+- **Steady state:** times 10,000 calls with the same buffer after warmup.
+  `ThreadRng` reuses its acquired handle. Clathrate and `getrandom` use
+  their ordinary public fill functions. All use default reseeding behavior.
+
+The cases run on one thread, and API order rotates between samples. Run in
+release mode on an idle machine and record the host, OS, and Rust toolchain
+alongside results. Small requests below timer resolution are noisy, which
+is why steady state is timed in batches. The APIs do different work; a
+latency difference is not a security comparison. These measurements do not
+replace the historical S7 baseline above.

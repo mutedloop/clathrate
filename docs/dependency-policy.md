@@ -31,6 +31,12 @@ with SHA-256-pinned [`cargo-deny` `0.22.3`](https://github.com/EmbarkStudios/car
    [`fuzz/Cargo.lock`](../fuzz/Cargo.lock), `13` packages across `--all-features`,
    SHA-256 `e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1`).
 
+The optional [API benchmark](../tools/randomness-bench/Cargo.toml) and
+[browser quickstart](../examples/browser-wasm/Cargo.toml) are unpublished,
+isolated consumer workspaces. Their lockfiles are pinned by the public
+inventory verifier but are not covered by the root/fuzz dependency audit.
+Neither adds dependencies to any distributed Clathrate crate.
+
 All Cargo and `cargo-deny` invocations pass `--locked`, and both
 [`dependency_policy_audit.py`](../tools/dependency_policy_audit.py) and
 [`dependency-audit.yml`](../.github/workflows/dependency-audit.yml) hash `Cargo.lock`

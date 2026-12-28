@@ -25,7 +25,8 @@ crate is not yet published to crates.io.
 | Isolated state, configurable policies, and `rand_core` adapters | [System crate] |
 | C or C++ integration | [C interface and CMake] |
 | Embedded Rust with caller-supplied seed material | [Core crate] |
-| Browser WASM or WASI targets | [Platform and feature reference] |
+| Use Clathrate from JavaScript | [Browser WASM quickstart] |
+| WASI targets | [Platform and feature reference] |
 
 See [benchmark methodology] for performance trade-offs and the
 [assurance index] for evidence and open review items.
@@ -35,6 +36,7 @@ See [benchmark methodology] for performance trade-offs and the
 [System crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-sys
 [C interface and CMake]: https://github.com/mutedloop/clathrate/tree/main/clathrate-ffi#cmake
 [Core crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-core
+[Browser WASM quickstart]: https://github.com/mutedloop/clathrate/tree/main/examples/browser-wasm
 [Platform and feature reference]: https://github.com/mutedloop/clathrate/blob/main/docs/reference.md
 [benchmark methodology]: https://github.com/mutedloop/clathrate/blob/main/docs/performance.md
 [assurance index]: https://github.com/mutedloop/clathrate/tree/main/docs/assurance

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Clathrate Browser WASM Quickstart</title>
+  </head>
+  <body>
+    <main>
+      <h1>Clathrate Browser WASM Quickstart</h1>
+      <p>Experimental. Not recommended for production cryptography.</p>
+      <p>Clathrate seeds from WebCrypto. This demo generates 32 bytes without displaying them.</p>
+      <button type="button" id="generate" disabled>Generate bytes</button>
+      <p id="status" role="status">Loading WebAssembly...</p>
+    </main>
+    <script type="module">
+      const button = document.querySelector("#generate");
+      const status = document.querySelector("#status");
+
+      try {
+        const { default: init, generate } = await import("./pkg/clathrate_browser_quickstart.js");
+        await init();
+        button.disabled = false;
+        status.textContent = "Ready.";
+        button.addEventListener("click", () => {
+          try {
+            const bytes = generate();
+            status.textContent = `Generated ${bytes.length} bytes.`;
+          } catch (error) {
+            status.textContent = `Could not generate bytes: ${error.message ?? error}`;
+          }
+        });
+      } catch (error) {
+        status.textContent = `Could not load WebAssembly: ${error.message ?? error}`;
+      }
+    </script>
+  </body>
+</html>
