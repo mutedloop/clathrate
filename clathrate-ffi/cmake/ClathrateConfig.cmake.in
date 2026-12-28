@@ -1,0 +1,23 @@
+@PACKAGE_INIT@
+
+if(NOT TARGET Clathrate::clathrate)
+    set_and_check(_clathrate_runtime "@PACKAGE_runtime_dir@/@runtime@")
+    set_and_check(_clathrate_include "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+    if(NOT "@import_library@" STREQUAL "")
+        set_and_check(_clathrate_import "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@import_library@")
+    endif()
+
+    add_library(Clathrate::clathrate SHARED IMPORTED)
+    set_target_properties(Clathrate::clathrate PROPERTIES
+        IMPORTED_LOCATION "${_clathrate_runtime}"
+        IMPORTED_NO_SONAME "@no_soname@"
+        INTERFACE_INCLUDE_DIRECTORIES "${_clathrate_include}")
+    if(DEFINED _clathrate_import)
+        set_property(TARGET Clathrate::clathrate PROPERTY IMPORTED_IMPLIB "${_clathrate_import}")
+    endif()
+    unset(_clathrate_runtime)
+    unset(_clathrate_include)
+    unset(_clathrate_import)
+endif()
+
+check_required_components(Clathrate)

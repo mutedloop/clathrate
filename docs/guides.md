@@ -2,21 +2,34 @@
 
 [Documentation](README.md) / Integration
 
-Start with the [Rust setup](../README.md#rust). Each Rust example below
-can replace that application's `main.rs`. These examples evaluate the API;
-they are not production deployment recommendations.
+Start with the [Rust setup](../README.md#rust) for `clathrate-rng`.
+The quickstart uses the shared generator and needs no configuration. The
+examples below use the advanced `clathrate-sys` API instead. To try them
+in an application next to the checkout, run:
+
+```sh
+cargo add --path ../clathrate/clathrate-sys
+```
+
+These examples evaluate the API; they are not production deployment
+recommendations.
 
 ## Shared or isolated state
 
-Use `global_fill` for a simple checked byte request. Calls share a pool of
-four generators. Creating another `GlobalClathrateRbg` value does **not**
-create another pool.
+Use `clathrate_rng::random_bytes` or `clathrate_rng::fill` for a simple
+checked byte request. These wrap `clathrate_sys::global_fill` and use the
+same pool of four generators. Creating another `GlobalClathrateRbg` value
+does **not** create another pool.
 
 Choose an isolated engine when you need your own reseed policy, independent
 state ownership or explicit control over initialization. This does not give
 you an independent entropy source.
 
 ## Isolated Rust generator
+
+From the repository root, try a forced reseed with
+`cargo run --locked -p clathrate-rng --example isolated`. To set up an isolated
+generator that uses the default reseed policy instead:
 
 ```rust
 use clathrate_sys::{ClathrateRbg256, ClathrateRbgConfig, ClathrateRbgError};
@@ -49,6 +62,9 @@ streams across implementations.
   from memory locking. See [what the policy cannot guarantee](security.md).
 
 ## Numbers and ranges
+
+With the facade, `clathrate_rng::range(1..=6)` samples an inclusive `u64`
+range and returns an error for an empty range. With `clathrate-sys`:
 
 Use a checked uniform sampler rather than taking the remainder of a raw word.
 For a positive bound, the upper endpoint is excluded.

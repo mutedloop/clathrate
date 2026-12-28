@@ -53,7 +53,7 @@ jobs:
         run: |
           cargo test --locked --workspace --release
           cargo check --locked --workspace --all-features
-          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+          for crate in clathrate-core clathrate-sys clathrate-ffi clathrate-rng; do
             cargo test --locked -p "$crate" --no-default-features || exit 1
           done
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
@@ -115,7 +115,7 @@ jobs:
       - name: Release, standalone no-default-features, docs examples & C leancrypto differential
         run: |
           cargo test --locked --workspace --release
-          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+          for crate in clathrate-core clathrate-sys clathrate-ffi clathrate-rng; do
             cargo test --locked -p "$crate" --no-default-features || exit 1
           done
           bash tools/check_examples.sh
@@ -158,6 +158,7 @@ jobs:
       - name: Verify Browser WASM build (wasm32-unknown-unknown + wasm-js)
         run: |
           cargo check --locked -p clathrate-core --target wasm32-unknown-unknown --all-features
+          cargo clippy --locked -p clathrate-rng --target wasm32-unknown-unknown --features wasm-js -- -D warnings
           cargo clippy --locked -p clathrate-ffi --target wasm32-unknown-unknown --features wasm-js -- -D warnings
           cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --target wasm32-unknown-unknown --features wasm-js -- -D warnings
           cargo clippy --locked -p clathrate-ffi --test browser_wasm_runtime --no-default-features --features wasm-js --target wasm32-unknown-unknown -- -D warnings

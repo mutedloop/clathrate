@@ -10,14 +10,14 @@ Capabilities:
      - Validates `deny.toml` and `tools/dependency_exceptions.toml` schema, 90-day maximum exception horizon,
        non-expiry (`as_of <= expires`), `@owner`, `#issue`, substantive rationale, and strict 1-to-1 bijection
        between `deny.toml` (`[advisories].ignore`, `[licenses].exceptions`) and `tools/dependency_exceptions.toml`.
-     - Verifies every external package in `Cargo.lock` (`66` packages) and `fuzz/Cargo.lock` (`13` packages)
+     - Verifies every external package in `Cargo.lock` (`67` packages) and `fuzz/Cargo.lock` (`13` packages)
        originates from `crates.io` with a 64-hex SHA-256 checksum and satisfies `deny.toml`'s SPDX policy under
        boolean `AND`/`OR`/`WITH` evaluation (`cargo metadata --locked --all-features`).
      - Cross-checks the separately pinned `smuellerdd/leancrypto` C sources in `fuzz/build.rs` (`91` SHA-256
        digests + archive SHA-256 + commit) against `THIRD_PARTY_NOTICES.md` (`BSD-3-Clause` for the `89`
        repository-licensed files + `BSD-2-Clause` for `hash/src/hash.c` and `hash/src/hash_alg_status.c`),
        verifies per-file `SPDX-License-Identifier:` headers when extracted sources are present, and confirms
-       runtime workspace crates (`clathrate-core`, `clathrate-sys`, `clathrate-ffi`) compile zero `leancrypto`
+       runtime workspace crates compile zero `leancrypto`
        C code.
   2. Live RustSec Advisory, Yanked, Ban & Source Scan (`--with-cargo-deny`):
      - Bootstraps and SHA-256-verifies both the pinned `EmbarkStudios/cargo-deny` `0.22.3` release archive and
@@ -51,8 +51,9 @@ from typing import Callable
 import urllib.request
 
 
-EXPECTED_ROOT_LOCK_SHA256 = "815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e"
+EXPECTED_ROOT_LOCK_SHA256 = "ed20676df8a7ebea0bfe78d5a5d1ff48ef7a2da6b179aad8657425c5f8ca88de"
 EXPECTED_FUZZ_LOCK_SHA256 = "e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1"
+ROOT_WORKSPACE_CRATES = ("clathrate-core", "clathrate-sys", "clathrate-ffi", "clathrate-rng")
 CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 EXPECTED_LEANCRYPTO_COMMIT = "ae226383c45583ce0718c584a3cba69340ac4aad"
@@ -988,7 +989,7 @@ def verify_leancrypto_c_provenance(
         )
 
     # Confirm runtime workspace crates never compile C sources via build.rs or link leancrypto.
-    for runtime_crate in ("clathrate-core", "clathrate-sys", "clathrate-ffi"):
+    for runtime_crate in ROOT_WORKSPACE_CRATES:
         cand_build = repo_root / runtime_crate / "build.rs"
         cand_toml = (repo_root / runtime_crate / "Cargo.toml").read_text(encoding="utf-8")
         if cand_build.exists() or "leancrypto" in cand_toml.lower():
@@ -1689,7 +1690,7 @@ def audit_repository(
     root_count = verify_lockfile_sources(
         root_lock,
         workspace_label="root",
-        workspace_crate_names={"clathrate-core", "clathrate-sys", "clathrate-ffi"},
+        workspace_crate_names=set(ROOT_WORKSPACE_CRATES),
     )
     fuzz_count = verify_lockfile_sources(
         fuzz_lock,
@@ -1859,7 +1860,7 @@ def run_self_tests(
 
     # 1. Live repository static policy, SPDX, lockfile & leancrypto C provenance pass at real `live_date`
     summary = audit_repository(repo_root, as_of=live_date, with_cargo_deny=False)
-    if summary["root_packages"] != 66 or summary["fuzz_packages"] != 13:
+    if summary["root_packages"] != 67 or summary["fuzz_packages"] != 13:
         raise RuntimeError(f"unexpected package counts in live baseline: {summary}")
     checks_run += 1
 
@@ -2250,7 +2251,7 @@ def run_self_tests(
         # 20. `leancrypto` C notice drift (`BSD-2-Clause` / commit missing) fails closed
         fake_repo = tmp_dir / "fake_repo"
         (fake_repo / "fuzz").mkdir(parents=True)
-        for cname in ("clathrate-core", "clathrate-sys", "clathrate-ffi"):
+        for cname in ROOT_WORKSPACE_CRATES:
             (fake_repo / cname).mkdir(parents=True)
             shutil.copy2(repo_root / cname / "Cargo.toml", fake_repo / cname / "Cargo.toml")
         shutil.copy2(repo_root / "fuzz/build.rs", fake_repo / "fuzz/build.rs")
@@ -2270,7 +2271,7 @@ def run_self_tests(
         # 21 & 22. Extracted `leancrypto` C source tree per-file SPDX verification (clean pass + copyleft/undeclared fail)
         syn_lc_repo = tmp_dir / "syn_lc_repo"
         (syn_lc_repo / "fuzz").mkdir(parents=True)
-        for cname in ("clathrate-core", "clathrate-sys", "clathrate-ffi"):
+        for cname in ROOT_WORKSPACE_CRATES:
             (syn_lc_repo / cname).mkdir(parents=True)
             shutil.copy2(repo_root / cname / "Cargo.toml", syn_lc_repo / cname / "Cargo.toml")
         shutil.copy2(repo_root / "THIRD_PARTY_NOTICES.md", syn_lc_repo / "THIRD_PARTY_NOTICES.md")
@@ -2357,7 +2358,7 @@ def run_self_tests(
             shutil.copy2(repo_root / "THIRD_PARTY_NOTICES.md", mut_repo / "THIRD_PARTY_NOTICES.md")
             (mut_repo / "tools").mkdir()
             shutil.copy2(repo_root / "tools/dependency_exceptions.toml", mut_repo / "tools/dependency_exceptions.toml")
-            for sub in ("clathrate-core", "clathrate-sys", "clathrate-ffi", "fuzz"):
+            for sub in (*ROOT_WORKSPACE_CRATES, "fuzz"):
                 shutil.copytree(
                     repo_root / sub,
                     mut_repo / sub,
