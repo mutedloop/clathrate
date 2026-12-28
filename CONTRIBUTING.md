@@ -101,3 +101,12 @@ regenerate the historical S8 manifest to suppress a check failure.
    feedback separate from [private vulnerability reports](SECURITY.md).
    Point independent reviewers at the [assurance index](docs/assurance/README.md).
    Do not describe the preview as independently audited or production-ready.
+
+## Publish the developer guide
+
+After the [Pages workflow](.github/workflows/pages.yml) is on `main`, set
+**Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+In **Actions**, run **Deploy developer guide** from `main`. Open the URL
+reported by the `github-pages` deployment and check the quickstart and
+cookbook. The workflow publishes only the mdBook output; it does not
+publish crates or require a crates.io token.
