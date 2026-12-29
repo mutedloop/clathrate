@@ -1,0 +1,33 @@
+name: Reproducible Linux C package
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/reproducible-c-package.yml
+      - tools/reproducible_c_package.sh
+      - Cargo.lock
+      - Cargo.toml
+      - clathrate-core/**
+      - clathrate-sys/**
+      - clathrate-ffi/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproducible-linux-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.87.0"
+      - name: Build twice, compare, verify and run a consumer
+        run: bash tools/reproducible_c_package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clathrate-c-linux-x86_64-reproducibility
+          path: target/repro-c.*/artifact/
+          if-no-files-found: error

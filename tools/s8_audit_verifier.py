@@ -222,6 +222,7 @@ DOCUMENTED_SOURCE_PINS = {
     "tools/randomness-bench/Cargo.toml": "f002de96fa1d63be3fa86062465687670a5ab80e0e6e91144e14faeae323522b",
     "tools/randomness-bench/src/main.rs": "c6ebe779cfe1e26c07a6c6956305d4046e775499af31ac2d11fab468615528a7",
     "tools/release_preflight.sh": "2839369d9240230ffb30d537986e2ec0387063f5303b0b324238697aa885e2ed",
+    "tools/reproducible_c_package.sh": "4aed9ec3d313fa226bda049635165263f7aae55c40157f060fc91ee0b0817614",
     "tools/wasi_preview2_runner.py": "c92334bd9058a809625a915c280ac1bb90004d3481ecb163ab7087abb9f778bc",
 }
 NOTICE_PINS = {

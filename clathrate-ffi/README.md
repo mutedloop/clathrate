@@ -35,6 +35,23 @@ On Windows MSVC, make the package's `bin` directory available on `PATH`
 or place `clathrate.dll` next to your application. The preview does not
 package the static library.
 
+### Linux x86-64 reproducibility check
+
+Run `bash tools/reproducible_c_package.sh` on native Linux x86-64 GNU with
+Rust 1.87.0, GNU build tools and CMake. The script uses committed `HEAD`,
+not working-tree edits. It builds and compares two shared C package
+payloads in separate directories, verifies the result, checks rejection
+of a modified header, and runs the standalone CMake consumer. The
+[workflow](../.github/workflows/reproducible-c-package.yml) uploads the
+matching package, `SHA256SUMS`, and `BUILD-INFO.txt` without publishing.
+
+To check the contents of the downloaded artifact on Linux, unpack it and
+run `bash tools/reproducible_c_package.sh verify <artifact-directory>`.
+This compares the payload against its checksum file; it does not
+authenticate that file or the build metadata. A match applies to the
+recorded toolchain and runner image, not other environments or the ZIP
+container produced by GitHub Actions.
+
 ## C API Overview (`clathrate.h`)
 
 * **Global Sharded RBG Pool (checked `int32_t` return)**:
