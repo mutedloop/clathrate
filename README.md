@@ -15,22 +15,15 @@ and also offers a C API and a `no_std` core.
 > against a compromised OS or safe recovery after a VM restore. Independent
 > cryptographic review is pending. [Read the security limits](docs/security.md).
 
-[Documentation](docs/README.md) · [API guide](docs/guides.md) · [Test evidence](docs/assurance/README.md) · [Report a vulnerability](SECURITY.md)
+[Developer guide](https://mutedloop.github.io/clathrate/) · [API guide](docs/guides.md) · [Test evidence](docs/assurance/README.md) · [Report a vulnerability](SECURITY.md)
 
 ## Rust
 
-With **Rust 1.87 or newer**, run this from the root of a checkout:
+With **Rust 1.87 or newer**, add the experimental
+[`clathrate-rng` crate](https://crates.io/crates/clathrate-rng) to your application:
 
 ```sh
-cargo run --locked -p clathrate-rng --example quickstart
-```
-
-The [quickstart](clathrate-rng/examples/quickstart.rs) generates 32 bytes
-and rolls a die without printing the bytes. To try the API in an existing
-application next to the checkout, run this from your application:
-
-```sh
-cargo add --path ../clathrate/clathrate-rng
+cargo add clathrate-rng
 ```
 
 Then put this in your application's `src/main.rs` and run `cargo run` there:
@@ -44,9 +37,11 @@ fn main() -> Result<(), clathrate_rng::Error> {
 }
 ```
 
-`clathrate-rng` is not published to crates.io. For separate state or explicit
-reseeding, try the [isolated generator example](clathrate-rng/examples/isolated.rs)
-or read the [integration guide](docs/guides.md#isolated-rust-generator).
+If you already have a checkout, run the
+[quickstart](clathrate-rng/examples/quickstart.rs) from the repository root
+with `cargo run --locked -p clathrate-rng --example quickstart`.
+For separate state or explicit reseeding, see the
+[integration guide](docs/guides.md#isolated-rust-generator).
 
 ## C and C++
 

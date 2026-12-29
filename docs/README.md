@@ -2,7 +2,8 @@
 
 **Evaluating Clathrate?** Start with the [security limits](security.md).
 For a first program, choose [Rust](../README.md#rust) or
-[C and C++](../README.md#c-and-c). The examples use a local checkout.
+[C and C++](../README.md#c-and-c). The Rust quickstart is available from
+crates.io; the C and C++ quickstart uses a checkout.
 
 ## Build an application
 

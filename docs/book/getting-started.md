@@ -7,15 +7,20 @@ operating system. Read the [security limits] before integrating it.
 
 ## Run the Rust quickstart
 
-From a source checkout with Rust 1.87 or newer:
+In an existing Rust application with Rust 1.87 or newer:
+
+```sh
+cargo add clathrate-rng
+```
+
+Follow the [installation instructions] for a complete example. If you already
+have a source checkout, you can also run the example from the repository root:
 
 ```sh
 cargo run --locked -p clathrate-rng --example quickstart
 ```
 
 The example generates 32 bytes and rolls a die without logging the bytes.
-For your own application, follow the [installation instructions]. The
-crate is not yet published to crates.io.
 
 ## Choose an interface
 

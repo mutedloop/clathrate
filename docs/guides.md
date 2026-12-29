@@ -5,10 +5,10 @@
 Start with the [Rust setup](../README.md#rust) for `clathrate-rng`.
 The quickstart uses the shared generator and needs no configuration. The
 examples below use the advanced `clathrate-sys` API instead. To try them
-in an application next to the checkout, run:
+in your application, run:
 
 ```sh
-cargo add --path ../clathrate/clathrate-sys
+cargo add clathrate-sys
 ```
 
 These examples evaluate the API; they are not production deployment
