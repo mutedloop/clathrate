@@ -13,8 +13,9 @@ crates.io; the C and C++ quickstart uses a checkout.
 | Choose between shared and isolated state | [Integration and configuration](guides.md) |
 | React to a failed request | [Error handling](guides.md#handling-failure) |
 | Use a process pool or restore a VM | [Fork and restore](security.md#fork-and-restore) |
-| Connect a C library | [C ABI and liboqs](../clathrate-ffi/README.md) |
-| Try the browser WebAssembly API | [Browser WASM quickstart](../examples/browser-wasm/README.md) |
+| Link from C or C++ | [C and C++ examples](https://mutedloop.github.io/clathrate/c-and-cpp.html) |
+| Connect liboqs | [C ABI and liboqs](../clathrate-ffi/README.md) |
+| Try the browser WebAssembly API | [Browser WASM quickstart](book/browser-wasm.md) |
 | Work without an OS | [Embedded integration](../clathrate-core/README.md) |
 | Check a target or Cargo feature | [Build reference](reference.md) |
 

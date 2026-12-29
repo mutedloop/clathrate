@@ -28,9 +28,9 @@ The example generates 32 bytes and rolls a die without logging the bytes.
 | --- | --- |
 | Checked bytes and inclusive `u64` sampling | [Rust cookbook](cookbook.md) |
 | Isolated state, configurable policies, and `rand_core` adapters | [System crate] |
-| C or C++ integration | [C interface and CMake] |
+| C or C++ integration | [C and C++](c-and-cpp.md) |
 | Embedded Rust with caller-supplied seed material | [Core crate] |
-| Use Clathrate from JavaScript | [Browser WASM quickstart] |
+| Use Clathrate from JavaScript | [Browser WASM quickstart](browser-wasm.md) |
 | WASI targets | [Platform and feature reference] |
 
 See [benchmark methodology] for performance trade-offs and the
@@ -39,9 +39,7 @@ See [benchmark methodology] for performance trade-offs and the
 [security limits]: https://github.com/mutedloop/clathrate/blob/main/docs/security.md
 [installation instructions]: https://github.com/mutedloop/clathrate#rust
 [System crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-sys
-[C interface and CMake]: https://github.com/mutedloop/clathrate/tree/main/clathrate-ffi#cmake
 [Core crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-core
-[Browser WASM quickstart]: https://github.com/mutedloop/clathrate/tree/main/examples/browser-wasm
 [Platform and feature reference]: https://github.com/mutedloop/clathrate/blob/main/docs/reference.md
 [benchmark methodology]: https://github.com/mutedloop/clathrate/blob/main/docs/performance.md
 [assurance index]: https://github.com/mutedloop/clathrate/tree/main/docs/assurance

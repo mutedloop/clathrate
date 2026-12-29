@@ -30,7 +30,9 @@ find_package(Clathrate CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE Clathrate::clathrate)
 ```
 
-See the [standalone CMake example](examples/cmake/CMakeLists.txt).
+See the [C and C++ chapter](https://mutedloop.github.io/clathrate/c-and-cpp.html)
+for the complete build and test commands and the
+[standalone CMake project](examples/cmake/CMakeLists.txt) for both consumers.
 On Windows MSVC, make the package's `bin` directory available on `PATH`
 or place `clathrate.dll` next to your application. The preview does not
 package the static library.
