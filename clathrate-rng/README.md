@@ -9,10 +9,10 @@ Clathrate relies on a trustworthy OS. Read the
 [security limits](https://github.com/mutedloop/clathrate/blob/main/docs/security.md)
 before evaluating it.
 
-From the repository root:
+In an existing Rust application:
 
 ```sh
-cargo run --locked -p clathrate-rng --example quickstart
+cargo add clathrate-rng
 ```
 
 Use `random_bytes::<N>()` for an array, `fill(&mut buffer)` for existing
@@ -21,5 +21,4 @@ discard the entire buffer.
 
 Use [`clathrate-sys`](https://github.com/mutedloop/clathrate/tree/main/clathrate-sys)
 directly for isolated state, configurable policies, and `rand_core` adapters.
-This facade is not published to crates.io; see the
-[repository quickstart](https://github.com/mutedloop/clathrate#rust) for setup.
+See the [developer guide](https://mutedloop.github.io/clathrate/) for examples.

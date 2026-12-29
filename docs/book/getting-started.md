@@ -7,15 +7,20 @@ operating system. Read the [security limits] before integrating it.
 
 ## Run the Rust quickstart
 
-From a source checkout with Rust 1.87 or newer:
+In an existing Rust application with Rust 1.87 or newer:
+
+```sh
+cargo add clathrate-rng
+```
+
+Follow the [installation instructions] for a complete example. If you already
+have a source checkout, you can also run the example from the repository root:
 
 ```sh
 cargo run --locked -p clathrate-rng --example quickstart
 ```
 
 The example generates 32 bytes and rolls a die without logging the bytes.
-For your own application, follow the [installation instructions]. The
-crate is not yet published to crates.io.
 
 ## Choose an interface
 
@@ -25,7 +30,8 @@ crate is not yet published to crates.io.
 | Isolated state, configurable policies, and `rand_core` adapters | [System crate] |
 | C or C++ integration | [C interface and CMake] |
 | Embedded Rust with caller-supplied seed material | [Core crate] |
-| Browser WASM or WASI targets | [Platform and feature reference] |
+| Use Clathrate from JavaScript | [Browser WASM quickstart] |
+| WASI targets | [Platform and feature reference] |
 
 See [benchmark methodology] for performance trade-offs and the
 [assurance index] for evidence and open review items.
@@ -35,6 +41,7 @@ See [benchmark methodology] for performance trade-offs and the
 [System crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-sys
 [C interface and CMake]: https://github.com/mutedloop/clathrate/tree/main/clathrate-ffi#cmake
 [Core crate]: https://github.com/mutedloop/clathrate/tree/main/clathrate-core
+[Browser WASM quickstart]: https://github.com/mutedloop/clathrate/tree/main/examples/browser-wasm
 [Platform and feature reference]: https://github.com/mutedloop/clathrate/blob/main/docs/reference.md
 [benchmark methodology]: https://github.com/mutedloop/clathrate/blob/main/docs/performance.md
 [assurance index]: https://github.com/mutedloop/clathrate/tree/main/docs/assurance
