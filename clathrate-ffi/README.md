@@ -12,6 +12,29 @@ Building `clathrate-ffi` produces `libclathrate.a` and `libclathrate.so` / `libc
 cargo build --locked -p clathrate-ffi --release
 ```
 
+## CMake
+
+A preview package contains the shared library, C header, license and
+notices, and a relocatable CMake config. CMake 3.22 or newer is required.
+After building with Cargo, run from the repository root:
+
+```sh
+cmake -S clathrate-ffi -B target/ffi-package -DCLATHRATE_ARTIFACT_DIR="$PWD/target/release"
+cmake --install target/ffi-package --prefix "$PWD/target/ffi-install"
+```
+
+Set `CMAKE_PREFIX_PATH` to the installed or unpacked prefix and use:
+
+```cmake
+find_package(Clathrate CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE Clathrate::clathrate)
+```
+
+See the [standalone CMake example](examples/cmake/CMakeLists.txt).
+On Windows MSVC, make the package's `bin` directory available on `PATH`
+or place `clathrate.dll` next to your application. The preview does not
+package the static library.
+
 ## C API Overview (`clathrate.h`)
 
 * **Global Sharded RBG Pool (checked `int32_t` return)**:

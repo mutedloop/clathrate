@@ -25,6 +25,7 @@ as the linked library. See [contributor checks](../CONTRIBUTING.md) for test pre
 | Package | Defaults | Optional integration |
 | --- | --- | --- |
 | `clathrate-core` | No default features | `rand-core` for `rand_core` 0.10 traits |
+| `clathrate-rng` | None | `wasm-js` for browser randomness |
 | `clathrate-sys` | `rand-core` | `wasm-js` for browser randomness |
 | `clathrate-ffi` | `rand-core` | `wasm-js` forwarded to the system crate |
 

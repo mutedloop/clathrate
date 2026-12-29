@@ -18,12 +18,15 @@ with SHA-256-pinned [`cargo-deny` `0.22.3`](https://github.com/EmbarkStudios/car
 `cargo-deny` executable SHA-256 before every invocation) against:
 
 1. **Root workspace** ([`Cargo.toml`](../Cargo.toml) / [`Cargo.lock`](../Cargo.lock),
-   `66` packages across `--all-features`, SHA-256
-   `815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e`).
-   The only change from the frozen S8 inventory is Unix runtime dependency
-   `libc` (`0.2.191` to `0.2.192`, `MIT OR Apache-2.0`, crates.io SHA-256
-   `8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308`).
-   The S8 verifier applies this exact delta before checking the live inventory.
+   `67` packages across `--all-features`, SHA-256
+   `ed20676df8a7ebea0bfe78d5a5d1ff48ef7a2da6b179aad8657425c5f8ca88de`).
+   The S8 verifier applies two exact deltas to the frozen inventory before
+   checking the live dependency graph:
+   - Unix runtime dependency `libc` moved from `0.2.191` to `0.2.192`
+     (`MIT OR Apache-2.0`, crates.io SHA-256
+     `8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308`).
+   - `clathrate-rng 0.1.0` was added as a workspace crate (`Apache-2.0`).
+     It depends on `clathrate-sys` and introduces no external dependency.
 2. **Isolated differential fuzzing workspace** ([`fuzz/Cargo.toml`](../fuzz/Cargo.toml) /
    [`fuzz/Cargo.lock`](../fuzz/Cargo.lock), `13` packages across `--all-features`,
    SHA-256 `e7aa1c4c5a7c390ac3c99029b9ec40c103c0eaf9d24a65536f1a686a2b7809a1`).
@@ -81,8 +84,7 @@ legacy `MIT/Apache-2.0` slash syntax normalized to `MIT OR Apache-2.0`):
   vectors and redistribution guidance; both files are SHA-256-pinned in
   `NOTICE_PINS` inside [`s8_audit_verifier.py`](../tools/s8_audit_verifier.py) so
   attribution changes cannot land silently.
-- Note that all three workspace crates (`clathrate-core`, `clathrate-sys`,
-  `clathrate-ffi`) and `clathrate-fuzz` currently set `publish = false` while
+- All root workspace crates and `clathrate-fuzz` currently set `publish = false` while
   experimental. Before distributing compiled binaries, vendored archives, or
   individual crates, verify exact component notice obligations per
   [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#dependencies-and-redistribution).
@@ -104,7 +106,7 @@ is **not** a Cargo crate and therefore does not appear in `Cargo.lock` or
      Clathrate elects **`BSD-2-Clause`**, reproduced in
      [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#leancrypto-differential-harness-c-sources).
 2. **Runtime isolation boundary**:
-   - `clathrate-core`, `clathrate-sys`, and `clathrate-ffi` compile and link
+   - The runtime workspace crates compile and link
      **zero** `leancrypto` C code (`clathrate-core/src/lib.rs` embeds only three
      expected-output test-vector arrays `EXP1`, `EXP83`, `EXP84` inside
      `#[cfg(test)]` under `SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause`).
@@ -122,8 +124,8 @@ is **not** a Cargo crate and therefore does not appear in `Cargo.lock` or
      [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md), verifies all `91`
      file SHA-256 digests and per-file `SPDX-License-Identifier:` headers
      whenever an extracted `leancrypto` tree is present (`LEANCRYPTO_SRC_DIR` or
-     `target/leancrypto-cache/`), and confirms that none of `clathrate-core`,
-     `clathrate-sys`, or `clathrate-ffi` introduces a `build.rs` or `leancrypto`
+     `target/leancrypto-cache/`), and confirms that no runtime workspace
+     crate introduces a `build.rs` or `leancrypto`
      dependency. Because RustSec does not track C repositories, maintainers
      review upstream `smuellerdd/leancrypto` advisories manually whenever
      rotating the pinned commit.

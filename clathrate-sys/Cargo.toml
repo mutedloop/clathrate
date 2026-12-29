@@ -15,7 +15,7 @@ rand-core = ["dep:rand_core", "clathrate-core/rand-core"]
 wasm-js = ["getrandom/wasm_js"]
 
 [dependencies]
-clathrate-core = { path = "../clathrate-core" }
+clathrate-core = { version = "0.1.0", path = "../clathrate-core" }
 zeroize = { workspace = true }
 rand_core = { workspace = true, optional = true }
 

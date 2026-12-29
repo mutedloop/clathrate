@@ -1,0 +1,10 @@
+[book]
+title = "Clathrate Developer Guide"
+language = "en"
+src = "docs/book"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+git-repository-url = "https://github.com/mutedloop/clathrate"

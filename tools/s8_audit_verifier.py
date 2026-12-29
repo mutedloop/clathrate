@@ -17,7 +17,7 @@ Capabilities:
        `ISO/IEC 18031:2025`, `BSI AIS 20/31` with non-empty cells and evidence links), row-by-row
        `S1`–`S8` snapshot & report SHA-256 bindings in Section 3.1 (including `SECURITY_CLAIMS_REGISTER.md`),
        and pins `AUDIT_PACKAGE_S8.md`'s live SHA-256 inside the final `S8` entry of `ASSURANCE_ROADMAP.md`.
-     - Verifies the `66`-package SBOM table against `Cargo.lock` AND fail-closed `cargo metadata`
+     - Verifies the frozen `66`-package SBOM plus reviewed deltas against `Cargo.lock` AND fail-closed `cargo metadata`
        (`normal` + `build` non-dev dependency graph across default and `--all-features`, enforcing
        exact `3 + 6 + 11 + 46 = 66` role classifications and SPDX license expressions).
      - Verifies every local Markdown file link (including `[`code`](target)` labels) and `#heading`
@@ -53,7 +53,7 @@ from pathlib import Path
 S8_CARGO_LOCK_SHA256: str = (
     "4946b2d0c6a9442b4346f944fa6aa7adc1e63f46ac2429bb4a36ca78cc24b238"
 )
-EXPECTED_CARGO_LOCK_SHA256 = "815da0ff3e49a52d676963ffc250356abc219f1189a4443f2c63beb9343d911e"
+EXPECTED_CARGO_LOCK_SHA256 = "ed20676df8a7ebea0bfe78d5a5d1ff48ef7a2da6b179aad8657425c5f8ca88de"
 S8_LIBC_CHECKSUM = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 TRACKER_DOCS: set[str] = {
@@ -158,8 +158,9 @@ PUBLIC_REVISIONS = {
 }
 # Exact reviewed revisions (doc clarifications, MSRV 1.87, packaging metadata & Windows CI portability).
 DOCUMENTED_SOURCE_PINS = {
+    "book.toml": "f6ecb11639fb2558f734564878f46c56430670fcc3c2a814f44b153248b928b6",
     "Cargo.lock": EXPECTED_CARGO_LOCK_SHA256,
-    "Cargo.toml": "6201561c0289304d78285956fbb991fb2014991ada3137afafa03eaa6665afae",
+    "Cargo.toml": "a0f82f6984b3267e3411f47521a264a1327660741a5410cdf4d44464276a17a0",
     "clathrate-core/Cargo.toml": "976f267dfdb8860f9151da5ae2d25d86e7fbf995389eaeaa918e94aa8612bf7b",
     "clathrate-core/src/health.rs": "0f272a4e68522f438177f80bd0cc523d847dac527c5146cdd80e3722e555c6bc",
     "clathrate-core/src/lib.rs": "f40eee5cf2bc2a219fdffeacc0e2a525cec099f6e91cf1465487e702658a8e4b",
@@ -167,6 +168,10 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-core/tests/math_verification.rs": "41a222fd51e15024d41d84a23363b894f74d05881f2199516011f9808f559cbc",
     "clathrate-core/tests/statistical_regression_streams.rs": "e78498db2dd1396e8d434d761e0d7b43aac8841ca5e20c99116fe1e95a48ef51",
     "clathrate-ffi/Cargo.toml": "b9c0cf4712afec064155f2142b8c59cfcbf691fdab6beb941b3130a04e0a942b",
+    "clathrate-ffi/CMakeLists.txt": "e4f1b557be8087761bd80c6d4cc17c3d69eb54cf74aa7b4d718675173f03d3e1",
+    "clathrate-ffi/cmake/ClathrateConfig.cmake.in": "207733f0ce6e081621a0a73beb8f5cf1af547ce26fc1efeaeff99176c314175d",
+    "clathrate-ffi/examples/cmake/CMakeLists.txt": "623a4fd4c54dba1debfae035d64fef1625354460da24884217e5561949dbee7f",
+    "clathrate-ffi/examples/cmake/main.c": "9044aa42dde5aed8801d90c9a27acef98b365d168b2c1619c7d668dd52b3364e",
     "clathrate-ffi/include/clathrate.h": "6b65104d1215e1da9c7bd2fc020d93a3c638bba6240093105e250cd3c5fa9193",
     "clathrate-ffi/tests/browser_wasm_runtime.rs": "120bebd962f817c4584ce77924376fc0b699bf3b7bb828e6b00d91205b35cc1d",
     "clathrate-ffi/tests/c_abi_smoke.rs": "9bc6db924ecfa378b72880796383a5de4c1257798fb22df90102dd2bb99ef193",
@@ -174,7 +179,11 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-ffi/tests/valgrind_timecop.c": "fb5dd25704963ac113d5c936c5d3f80a423d4267f36aaeeca6b7fcb80f801cf2",
     "clathrate-ffi/tests/valgrind_timecop_conditioning.rs": "24e9ed9afa1107e6d9af3ca0fefaa545c7777e1204ad0754ef78aa017ac335c7",
     "clathrate-ffi/tests/wasi_preview2_runtime.rs": "864cbfb19682f40e85c80f18b3c23d5396f44bd63cd0ecee8228f848e2c847e0",
-    "clathrate-sys/Cargo.toml": "e80706cdd11228313e3ed24bbd81cc6966e11d4de9d65c004529aef376d2aa04",
+    "clathrate-rng/Cargo.toml": "dc9333f8a2c2ee82383fbe9ee236381fb0c0284e61a3c7866acfb828fec10499",
+    "clathrate-rng/examples/isolated.rs": "953ea121293a0ed18fd3957434f219826bc87fab779162618742f647280a989d",
+    "clathrate-rng/examples/quickstart.rs": "bd4114b71ad036829d5d684df6518eff3176feb95ac984da11b5693b5f587c7a",
+    "clathrate-rng/src/lib.rs": "6bc337d43c1dd5b070d40231adda1293e9b3e2da652d8666f76fa12b4b595752",
+    "clathrate-sys/Cargo.toml": "081add5bda14ad252894604a1b23ec19d7576ee22724eaef51f1c413b2b94093",
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
     "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
@@ -201,10 +210,11 @@ DOCUMENTED_SOURCE_PINS = {
     "fuzz/tests/differential_conformance.rs": "ce5541c2c182e5e444f8e39b0e459f6a02febe3f7e132033026e20ddc90b671b",
     "tools/browser_wasm_runner.py": "53916b31da35dde1846f0360605db2f0df724fead3f09ee466441fa4ff1ccc82",
     "tools/dependency_exceptions.toml": "bf7d864a241f23c8a211ce8ac7c2f211f9346303736f5158b87380437d5f9704",
-    "tools/dependency_policy_audit.py": "3abe2992728e0246ed5700ad2796e3ff4035e6f7dd157ad7b3ce514b7c4d1d88",
+    "tools/dependency_policy_audit.py": "0e9a4ed9dae5bd81feef581efc43f2810d8793ef375e26955df96e34e667d6de",
     "tools/hw_rng_compat_runner.py": "0932932171611d17badf561f7387922063e8bed03fd65f46119c20472ea24ee4",
     "tools/keccak_asm_audit.py": "ed75a03946e1d64d27feafb97ea2978754af5530eb500c0c317e0db2d522163d",
     "tools/qemu_vmgenid_runner.py": "410aa2a6b6a443cab5e81a208292a76cdc1ebd71c85c660787d9b02332e3dc80",
+    "tools/release_preflight.sh": "2839369d9240230ffb30d537986e2ec0387063f5303b0b324238697aa885e2ed",
     "tools/wasi_preview2_runner.py": "c92334bd9058a809625a915c280ac1bb90004d3481ecb163ab7087abb9f778bc",
 }
 NOTICE_PINS = {
@@ -670,7 +680,11 @@ def verify_crate_packaging(repo_root: Path) -> None:
     meta = json.loads(res_meta.stdout)
     pkgs_by_name = {str(p["name"]): p for p in meta.get("packages", [])}
 
-    expected_crates = ("clathrate-core", "clathrate-sys", "clathrate-ffi")
+    expected_crates = ("clathrate-core", "clathrate-sys", "clathrate-ffi", "clathrate-rng")
+    extra_package_files = {
+        "clathrate-ffi": ("include/clathrate.h", "cbindgen.toml"),
+        "clathrate-rng": ("examples/quickstart.rs", "examples/isolated.rs"),
+    }
     for cname in expected_crates:
         if cname not in pkgs_by_name:
             raise RuntimeError(f"missing workspace crate {cname} in cargo metadata")
@@ -702,13 +716,9 @@ def verify_crate_packaging(repo_root: Path) -> None:
         if "warning:" in res_pkg.stderr.lower():
             raise RuntimeError(f"cargo package --list -p {cname} emitted warning: {res_pkg.stderr.strip()}")
         listed = set(res_pkg.stdout.splitlines())
-        for req_entry in ("Cargo.toml", "README.md"):
+        for req_entry in ("Cargo.toml", "README.md", *extra_package_files.get(cname, ())):
             if req_entry not in listed:
                 raise RuntimeError(f"cargo package --list -p {cname} missing {req_entry!r}: {sorted(listed)}")
-        if cname == "clathrate-ffi":
-            for req_ffi in ("include/clathrate.h", "cbindgen.toml"):
-                if req_ffi not in listed:
-                    raise RuntimeError(f"cargo package --list -p clathrate-ffi missing {req_ffi!r}")
 
 
 def compute_cargo_sbom_graph(repo_root: Path) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
@@ -898,7 +908,7 @@ def verify_audit_package_doc(
                 f"got {actual_row_shas}, expected {expected_row_shas}"
             )
 
-    # 5. Complete 66-package Cargo.lock SBOM + Fail-Closed Cargo Dependency Role & License Graph
+    # 5. Frozen 66-package SBOM plus reviewed current workspace deltas
     lock_data = tomllib.loads((repo_root / "Cargo.lock").read_text())
     lock_pkgs = lock_data.get("package", [])
     sbom_hdr, sbom_rows = _extract_table_after_heading(
@@ -913,6 +923,7 @@ def verify_audit_package_doc(
     ]
     if sbom_hdr != expected_sbom_hdr:
         raise RuntimeError(f"SBOM header mismatch: got {sbom_hdr}, expected {expected_sbom_hdr}")
+    sbom_rows.append(["clathrate-rng", "0.1.0", "workspace", "Apache-2.0", "workspace"])
     if len(sbom_rows) != len(lock_pkgs):
         raise RuntimeError(f"SBOM row count mismatch: table={len(sbom_rows)} vs Cargo.lock={len(lock_pkgs)}")
 
@@ -1493,7 +1504,7 @@ def verify_repository_package(
     _verify_public_inventory(repo_root, snapshot, refresh=refresh_public_inventory)
     print(
         f"Verified public inventory and S8 baseline ({composite[:16]}...), "
-        f"{len(EXPECTED_CLAIM_IDS)} claims, 66 SBOM crates, {n_links} Markdown links/anchors "
+        f"{len(EXPECTED_CLAIM_IDS)} claims, 67 current SBOM crates, {n_links} Markdown links/anchors "
         f"across current documentation{bundle_msg} OK"
     )
 

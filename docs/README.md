@@ -8,12 +8,16 @@ For a first program, choose [Rust](../README.md#rust) or
 
 | Task | Guide |
 | --- | --- |
+| Fill, sample and shuffle from Rust | [Rust cookbook](book/cookbook.md) |
 | Choose between shared and isolated state | [Integration and configuration](guides.md) |
 | React to a failed request | [Error handling](guides.md#handling-failure) |
 | Use a process pool or restore a VM | [Fork and restore](security.md#fork-and-restore) |
 | Connect a C library | [C ABI and liboqs](../clathrate-ffi/README.md) |
 | Work without an OS | [Embedded integration](../clathrate-core/README.md) |
 | Check a target or Cargo feature | [Build reference](reference.md) |
+
+To preview the developer guide as a site, run `mdbook build` from the
+repository root with mdBook 0.5.4 and open `target/book/index.html`.
 
 ## Understand the design
 

@@ -1,0 +1,17 @@
+[package]
+name = "clathrate-rng"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+readme = "README.md"
+description = "Experimental fallible random bytes and uniform integer sampling for Rust"
+keywords = ["random", "rng", "entropy"]
+
+[features]
+wasm-js = ["clathrate-sys/wasm-js"]
+
+[dependencies]
+clathrate-sys = { version = "0.1.0", path = "../clathrate-sys", default-features = false }

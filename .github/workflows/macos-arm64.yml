@@ -167,7 +167,7 @@ jobs:
         id: test_release
         run: |
           cargo test --locked --workspace --release
-          for crate in clathrate-core clathrate-sys clathrate-ffi; do
+          for crate in clathrate-core clathrate-sys clathrate-ffi clathrate-rng; do
             cargo test --locked -p "$crate" --no-default-features || exit 1
           done
           bash tools/check_examples.sh

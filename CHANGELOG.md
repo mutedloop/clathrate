@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added `clathrate-rng`, an experimental Rust entry point for fallible byte
+  generation and inclusive integer sampling, with runnable quickstart and
+  isolated-generator examples. The C ABI and existing Rust APIs are unchanged.
+- Added an offline-capable Rust package preflight, a relocatable shared C
+  package for CMake consumers, and a developer guide preview with tested
+  Rust cookbook examples. The preview workflow does not publish releases.
+
 - Added Browser WASM (`wasm32-unknown-unknown` + `wasm-js`) runtime integration
   coverage in CI via
   [`clathrate-ffi/tests/browser_wasm_runtime.rs`](clathrate-ffi/tests/browser_wasm_runtime.rs)

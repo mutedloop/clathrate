@@ -65,9 +65,9 @@ while experimental) and pinned files before replacing the public inventory.
 pass CI automatically. By contrast, `Cargo.lock` updates intentionally fail
 closed until a maintainer reviews the updated crate against the
 [dependency and license policy](docs/dependency-policy.md)
-(`python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny`), refreshes
-the SBOM in [docs/AUDIT_PACKAGE_S8.md](docs/AUDIT_PACKAGE_S8.md) and updates the
-lockfile pin in `tools/s8_audit_verifier.py` and
+(`python3 -BOO tools/dependency_policy_audit.py --with-cargo-deny`), records the
+exact delta against the frozen SBOM in the [dependency policy](docs/dependency-policy.md),
+and updates the lockfile pin in `tools/s8_audit_verifier.py` and
 `tools/dependency_policy_audit.py`. It cannot approve changes to the
 implementation, including edits to Rustdoc inside pinned source files. Never
 regenerate the historical S8 manifest to suppress a check failure.
@@ -80,8 +80,24 @@ regenerate the historical S8 manifest to suppress a check failure.
    access to confirm **Security → Report a vulnerability** opens a private
    form. If unavailable, establish and document a monitored private contact
    before inviting reports. Do not submit a real finding to test the form.
-4. Check the actual distribution for the [license](LICENSE), [project notice](NOTICE)
-   and [third-party notices](THIRD_PARTY_NOTICES.md). All workspace crates set
-   `publish = false` while experimental; before any future `crates.io` release,
-   copy standalone license and notice files into each crate directory and review
-   obligations for linked or bundled dependencies separately.
+4. Keep `publish = false` until maintainers approve a public release and
+   update the verifier's publication policy. Before any crates.io release,
+   confirm registry name availability or ownership, choose the release
+   version, and keep the registry versions of path dependencies in sync.
+5. Run `bash tools/release_preflight.sh` with stable Cargo. It copies the
+   [license](LICENSE), [project notice](NOTICE) and
+   [third-party notices](THIRD_PARTY_NOTICES.md) into a staging workspace
+   under `target/`, then builds and inspects all three `.crate` candidates.
+   The checkout stays unchanged. The manually dispatched [Release preview
+   workflow](.github/workflows/release-preview.yml) also builds downloadable
+   documentation and shared C packages without publishing.
+6. The Rust dependency order is `clathrate-core`, `clathrate-sys`, then
+   `clathrate-rng`. Verify each package with `cargo publish --dry-run -p <crate>`
+   from the approved staging tree once its dependencies are available in the
+   registry. Review obligations for linked or bundled dependencies. Before
+   announcing, verify the docs.rs page and try `cargo add clathrate-rng` in
+   a fresh application. This does not require publishing `clathrate-ffi`.
+7. Invite feedback on installation, API errors and platform fit; keep public
+   feedback separate from [private vulnerability reports](SECURITY.md).
+   Point independent reviewers at the [assurance index](docs/assurance/README.md).
+   Do not describe the preview as independently audited or production-ready.

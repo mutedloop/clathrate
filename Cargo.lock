@@ -137,6 +137,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "clathrate-rng"
+version = "0.1.0"
+dependencies = [
+ "clathrate-sys",
+]
+
+[[package]]
 name = "clathrate-sys"
 version = "0.1.0"
 dependencies = [
