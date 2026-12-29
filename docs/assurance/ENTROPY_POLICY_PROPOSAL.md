@@ -5,6 +5,10 @@ an implementation commitment, or production qualification. The unconditional
 compromised-OS claim remains withdrawn. See the [current security limits](../security.md)
 and [open qualification gates](POST_S8_ASSURANCE_STATUS.md).
 
+The [Rust OS-credit-only opt-in](../guides.md#credit-only-the-os-rust-opt-in)
+implements the zero-credit slice for isolated engines in the current source
+tree. It does not implement the candidate strict hybrid policy below.
+
 ## 1. Unqualified CPU jitter (#19)
 
 Today the built-in jitter source declares 500 millibits per 64-bit sample

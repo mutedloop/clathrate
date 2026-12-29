@@ -61,6 +61,20 @@ streams across implementations.
   requires two healthy sources including a physical source. This is separate
   from memory locking. See [what the policy cannot guarantee](security.md).
 
+### Credit only the OS (Rust opt-in)
+
+In a source checkout that includes the OS-credit-only policy, use
+`ClathrateRbg256::new_lazy_os_credit_only(ClathrateRbgConfig::default())`
+for an isolated generator. The first generation or explicit reseed collects
+seed material. Healthy jitter, hardware RNG, and custom inputs may be mixed,
+but none counts toward seed eligibility. If the trusted OS source cannot
+provide enough input, the request fails. This constructor requires the
+default source quorum and rejects `strict_hybrid()` configurations.
+
+The published `0.1.0` API, existing constructors, global generator, and C
+ABI are unchanged. This mode still trusts the OS and does not implement the
+[qualified strict hybrid proposal](assurance/ENTROPY_POLICY_PROPOSAL.md).
+
 ## Numbers and ranges
 
 With the facade, `clathrate_rng::range(1..=6)` samples an inclusive `u64`

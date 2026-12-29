@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added `new_lazy_os_credit_only` to the isolated Rust engines. This opt-in
+  counts only OS input toward seed eligibility; healthy supplemental inputs
+  are mix-only. Existing constructors, global APIs, and the C ABI are unchanged.
+
 - Added `clathrate-rng`, an experimental Rust entry point for fallible byte
   generation and inclusive integer sampling, with runnable quickstart and
   isolated-generator examples. The C ABI and existing Rust APIs are unchanged.
