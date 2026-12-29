@@ -31,3 +31,7 @@ criterion = { workspace = true }
 [[bench]]
 name = "rbg_vs_os"
 harness = false
+
+[[test]]
+name = "linux_page_protection"
+harness = false
