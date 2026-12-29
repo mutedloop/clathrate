@@ -24,9 +24,14 @@ collection spinning when no credited source is making progress.
 - **Strict candidate policy:** a zero-credit batch cannot satisfy the
   independent-credit requirement in section 2. A system without another
   qualified source may be unable to use that policy.
-- **Custom sources:** treat a caller's entropy estimate and physical-source
-  tag as declarations, not Clathrate qualification. Do not infer credit or
-  independence from a tag, source count, or different API names.
+- **Custom sources:** for the candidate system-backed policies, mix
+  unqualified custom input at zero credit. A caller's entropy estimate and
+  physical-source tag are declarations, not Clathrate qualification. This
+  proposal does not change the standalone core's caller-managed seed contract.
+
+If an optional source fails after contributing, discard that collection
+attempt and reevaluate without the failed source. Retain the same
+requirements and stop with an error if a fresh collection cannot satisfy them.
 
 Review any future nonzero credit per source and deployment profile. Require a
 documented source model, restart and adverse-condition measurements, a
@@ -48,12 +53,20 @@ The proposed policy should check **participation** and **qualified independent
 credit** separately. Neither successful health tests nor passing both checks
 proves protection from an OS that controls the process.
 
+The candidate requires a healthy contribution from an explicitly trusted
+OS and a distinct qualified contributor. A qualification profile must say
+which sources may count, what they are independent of, and how to handle
+sources that share a dependency. Multiple handles to one source count as
+one contributor. An unqualified source may be mixed, but cannot substitute
+for either required contributor. OS trust is a deployment assumption, not
+something discovered by a runtime health test.
+
 | Condition | Candidate outcome |
 | --- | --- |
-| Trusted OS, required participation, independently qualified credit meets the profile floor | Eligible to condition and use the seed, subject to ordinary checks. |
+| Trusted OS, valid profile, required participation, ordinary seed requirement and independent credit floor met | Eligible to condition and use the seed. |
 | Trusted OS, but required participation missing | Fail with a quorum error; do not fall back to the default policy. |
 | Trusted OS and enough participants, but independent credit is missing or below the floor | Fail with insufficient independent credit; unqualified jitter and unqualified custom input cannot make up the difference. |
-| OS trust absent or cannot be assumed | Unsupported in the system-backed policy; do not claim resistance or treat successful health checks as restoring OS trust. |
+| Missing qualification profile, or OS trust absent or cannot be assumed | Reject the configuration; do not claim resistance or treat successful health checks as restoring OS trust. |
 | An optional source fails health checks | Exclude it and reevaluate using only healthy input. |
 | A required source is unavailable or fails health checks | Recheck the remaining sources against the same requirements; fail if either requirement is no longer met. |
 
@@ -72,9 +85,22 @@ numeric codes and entry points; until distinct ABI codes are agreed,
 document mapping source/quorum/credit failures to
 `CLATHRATE_ERR_ENTROPY_HEALTH`. Do not alter the fail-closed callback contract.
 
-**Acceptance evidence for a future implementation:** exercise each row
-with synthetic sources, including source failure after contributing and
-recollection without its credit. In Rust verify error category and no
-usable output on failure; in C verify matching status and buffer-handling
-contract. Check that existing default, `strict_hybrid`, and C callers see
-no silent behavior change when they do not opt in.
+## Review and acceptance checklist
+
+Use synthetic sources for regression tests, not as qualification evidence:
+
+| Case | Required observation |
+| --- | --- |
+| Trusted OS succeeds, optional jitter is healthy, absent, or fails | The candidate default policy succeeds in all three cases; healthy jitter adds no credit. If it fails after contributing, recollect without it. |
+| Trusted OS input is insufficient, but unqualified jitter or custom input remains available | Neither can satisfy the seed requirement; collection terminates and the request fails. |
+| Candidate strict policy has no profile or OS trust is not established | Configuration is rejected before it is used to produce output. |
+| Candidate strict policy sees duplicate handles, a shared dependency, or only a zero-credit second source | Duplicate handles do not satisfy quorum; shared dependencies do not establish independence; unqualified input cannot substitute for a required contributor. |
+| A valid strict profile has all required participants but credit is just below the floor, then exactly at it | The lower value fails with insufficient independent credit; the boundary value succeeds only if the ordinary seed requirement also passes. |
+| A required source is lost during collection | Discard the attempt, then enforce the same requirements on fresh input; no fallback or success relying on the failed source's credit. |
+
+Run the relevant cases at initial seeding and reseeding. In Rust verify the
+error category; in C verify the status and buffer-handling contract. Neither
+may report success when a seed is refused. Also verify that existing default,
+`strict_hybrid`, and C callers see no behavior change without an explicit
+opt-in. Before implementation, ask reviewers to confirm the qualification,
+failure, and compatibility rules. These checks do not close RB-01 or RB-02.
