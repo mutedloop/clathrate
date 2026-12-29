@@ -13,6 +13,7 @@ For current usage advice, read the [security limits](../security.md).
 | --- | --- |
 | What changed after the frozen S8 baseline? | [Post-S8 assurance status report](POST_S8_ASSURANCE_STATUS.md) |
 | Which claims are supported, qualified or withdrawn? | [Claims register](../SECURITY_CLAIMS_REGISTER.md) |
+| What changes are proposed for jitter credit and strict hybrid policy? | [Draft policy for review](ENTROPY_POLICY_PROPOSAL.md) |
 | What prevents production release? | [Five release gates](../AUDIT_PACKAGE_S8.md#1-executive-release-blockers--disposition-summary) and [post-S8 gate reconciliation](POST_S8_ASSURANCE_STATUS.md#3-release-gate-reconciliation-rb-01rb-05) |
 | Which standards and dependencies apply? | [Standards, dependency inventory and review questions](../AUDIT_PACKAGE_S8.md) |
 | What was run, and in what order? | [Historical tracker](../ASSURANCE_ROADMAP.md#progress-log) |
