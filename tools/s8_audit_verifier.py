@@ -187,7 +187,7 @@ DOCUMENTED_SOURCE_PINS = {
     "clathrate-sys/Cargo.toml": "6dfa9eb2bf9221f63dc8ef056133b5d54b25723ca7c37469ac24c2738a0c40f9",
     "clathrate-sys/tests/linux_page_protection.rs": "d78bef1e11cc154ab46c11ae68f818d7e7f3924d0d920d951fdbe9061054d7c4",
     "clathrate-sys/benches/rbg_vs_os.rs": "8e7f1e7dd82e3877fcd207a8fa4228f55efb6b77915121549453ead839e06114",
-    "clathrate-sys/src/engine.rs": "6e0b5bdd23f22d75dc45d5b3e99c9ec7a81d3e9f063710fecf4a0d924064a816",
+    "clathrate-sys/src/engine.rs": "d4b6397837a07594eacd4e8b25f7e4f9a4d7dbc20ff4387d5b77d4c703435c77",
     "clathrate-sys/src/lib.rs": "bc1c8a0b260c652fddd5a9c7bd6e0da2627ca9d0ecdf734213448f0de1b3dd43",
     "clathrate-sys/src/platform.rs": "977f7f9826e5a8928ac2687f8c7f866dce6d2e7d3858a5319def4782fcbcafd0",
     "clathrate-sys/tests/entropy_source_model.rs": "be59281b959e0200f4aa00e791e03e9ddebc581d4aa09d468282d221ce049f68",

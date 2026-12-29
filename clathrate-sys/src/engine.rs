@@ -9,9 +9,10 @@ use zeroize::Zeroize;
 
 use clathrate_core::{
     DEFAULT_MAX_BYTES_PER_SEED, DEFAULT_MAX_GENERATE_CALLS, FallibleByteSource, HealthError,
-    MAX_ACCUMULATOR_SOURCES, MAX_ALPHA_BYTES, MonitoredSource, QuorumPolicy, RbgRngExt, SeedSource,
-    Xdrbg256, Xdrbg512, XdrbgError, instantiate_xdrbg256_from_sources,
-    instantiate_xdrbg512_from_sources, reseed_xdrbg256_from_sources, reseed_xdrbg512_from_sources,
+    HealthFailureReason, HealthState, MAX_ACCUMULATOR_SOURCES, MAX_ALPHA_BYTES, MonitoredSource,
+    QuorumPolicy, RbgRngExt, SeedSource, SourceKind, Xdrbg256, Xdrbg512, XdrbgError,
+    instantiate_xdrbg256_from_sources, instantiate_xdrbg512_from_sources,
+    reseed_xdrbg256_from_sources, reseed_xdrbg512_from_sources,
 };
 
 use crate::platform::{OsPlatform, PlatformHooks};
@@ -111,6 +112,45 @@ struct SourceBundle {
     custom: Vec<Box<dyn SeedSource + Send>>,
 }
 
+struct MixOnly<'a> {
+    source: &'a mut dyn SeedSource,
+    failed: bool,
+}
+
+impl SeedSource for MixOnly<'_> {
+    fn id(&self) -> &'static str {
+        self.source.id()
+    }
+
+    fn kind(&self) -> SourceKind {
+        self.source.kind()
+    }
+
+    fn state(&self) -> HealthState {
+        if self.failed {
+            HealthState::Quarantined(HealthFailureReason::RetryLimitExceeded)
+        } else {
+            self.source.state()
+        }
+    }
+
+    fn min_entropy_mbit_per_sample(&self) -> u32 {
+        0
+    }
+
+    fn ensure_healthy(&mut self) -> Result<(), HealthError> {
+        let result = self.source.ensure_healthy();
+        self.failed |= result.is_err();
+        result
+    }
+
+    fn pull_healthy_batch(&mut self, dest: &mut [u8]) -> Result<(usize, u64), HealthError> {
+        let result = self.source.pull_healthy_batch(dest);
+        self.failed |= result.is_err();
+        result.map(|(bytes, _)| (bytes, 0))
+    }
+}
+
 impl SourceBundle {
     fn new() -> Result<Self, HealthError> {
         let os = MonitoredSource::with_standard_health(OsEntropySource::new())?;
@@ -148,7 +188,11 @@ impl SourceBundle {
         Ok(())
     }
 
-    fn with_source_refs<R>(&mut self, f: impl FnOnce(&mut [&mut dyn SeedSource]) -> R) -> R {
+    fn with_source_refs<R>(
+        &mut self,
+        os_credit_only: bool,
+        f: impl FnOnce(&mut [&mut dyn SeedSource]) -> R,
+    ) -> R {
         let mut refs: Vec<&mut dyn SeedSource> = Vec::with_capacity(self.total_sources());
         refs.push(&mut self.os);
         if let Some(j) = self.jitter.as_mut() {
@@ -160,7 +204,23 @@ impl SourceBundle {
         for ext in self.custom.iter_mut() {
             refs.push(ext.as_mut());
         }
-        f(&mut refs)
+        if os_credit_only {
+            let mut optional: Vec<_> = refs
+                .drain(1..)
+                .map(|source| MixOnly {
+                    source,
+                    failed: false,
+                })
+                .collect();
+            refs.extend(
+                optional
+                    .iter_mut()
+                    .map(|source| source as &mut dyn SeedSource),
+            );
+            f(&mut refs)
+        } else {
+            f(&mut refs)
+        }
     }
 }
 
@@ -220,6 +280,7 @@ macro_rules! impl_clathrate_rbg_engine {
             sources: SourceBundle,
             config: ClathrateRbgConfig,
             reseed_count: u64,
+            os_credit_only: bool,
         }
 
         impl $name {
@@ -233,6 +294,30 @@ macro_rules! impl_clathrate_rbg_engine {
             /// Allocates the guarded page and health monitors without pulling startup entropy
             /// until the first `generate` or `reseed` call (useful when registering custom sources first).
             pub fn new_lazy(config: ClathrateRbgConfig) -> Result<Self, ClathrateRbgError> {
+                Self::new_lazy_with_credit_policy(config, false)
+            }
+
+            /// Creates a lazy engine that credits only the trusted OS source.
+            ///
+            /// Healthy supplemental inputs may be mixed without contributing entropy credit.
+            /// Requires the default source quorum; this is not a strict hybrid policy.
+            /// Like [`Self::new_lazy`], this does not collect seed material until first use.
+            pub fn new_lazy_os_credit_only(
+                config: ClathrateRbgConfig,
+            ) -> Result<Self, ClathrateRbgError> {
+                if config.quorum.min_healthy_sources != 1 || config.quorum.require_physical_source {
+                    return Err(HealthError::InvalidConfig(
+                        "OS-credit-only policy requires the default source quorum",
+                    )
+                    .into());
+                }
+                Self::new_lazy_with_credit_policy(config, true)
+            }
+
+            fn new_lazy_with_credit_policy(
+                config: ClathrateRbgConfig,
+                os_credit_only: bool,
+            ) -> Result<Self, ClathrateRbgError> {
                 let token = OsPlatform::execution_context_token();
                 let mut vault = SecurePageBox::$new_vault_fn(config.lock_policy, token)?;
                 vault.drbg.set_reseed_limits(
@@ -245,10 +330,11 @@ macro_rules! impl_clathrate_rbg_engine {
                     sources,
                     config,
                     reseed_count: 0,
+                    os_credit_only,
                 })
             }
 
-            /// Appends a `SeedSource` (e.g., USB TRNG or HSM) without replacing built-in sources or credits.
+            /// Appends a supplemental source. In OS-credit-only mode its credit is ignored.
             pub fn add_seed_source(
                 &mut self,
                 source: Box<dyn SeedSource + Send>,
@@ -299,7 +385,7 @@ macro_rules! impl_clathrate_rbg_engine {
                     let init_res = self.vault.force_reinit_with(|| {
                         let mut drbg = <$drbg_ty>::new_unseeded();
                         drbg.set_reseed_limits(max_calls, max_bytes);
-                        let c = self.sources.with_source_refs(|srcs| {
+                        let c = self.sources.with_source_refs(self.os_credit_only, |srcs| {
                             $inst_fn(&mut drbg, srcs, quorum, eff_alpha)
                         })?;
                         credited_out = c;
@@ -314,7 +400,7 @@ macro_rules! impl_clathrate_rbg_engine {
                         .map_err(ClathrateRbgError::Health)
                 } else {
                     let v = self.vault.try_get_mut()?;
-                    let c = self.sources.with_source_refs(|srcs| {
+                    let c = self.sources.with_source_refs(self.os_credit_only, |srcs| {
                         $reseed_fn(&mut v.drbg, srcs, quorum, eff_alpha)
                     })?;
                     v.context_token = current_token;
@@ -935,6 +1021,132 @@ impl rand_core::TryCryptoRng for GlobalClathrateRng {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestSeed {
+        byte: u8,
+        credit: u64,
+        reads: usize,
+        fail: bool,
+    }
+
+    impl SeedSource for TestSeed {
+        fn id(&self) -> &'static str {
+            "test"
+        }
+
+        fn kind(&self) -> SourceKind {
+            SourceKind::Physical
+        }
+
+        fn state(&self) -> HealthState {
+            HealthState::Healthy
+        }
+
+        fn min_entropy_mbit_per_sample(&self) -> u32 {
+            1
+        }
+
+        fn ensure_healthy(&mut self) -> Result<(), HealthError> {
+            Ok(())
+        }
+
+        fn pull_healthy_batch(&mut self, dest: &mut [u8]) -> Result<(usize, u64), HealthError> {
+            self.reads += 1;
+            if self.fail {
+                return Err(HealthError::SourceReadFailed {
+                    source_id: self.id(),
+                });
+            }
+            dest[0] = self.byte;
+            Ok((1, self.credit))
+        }
+    }
+
+    #[test]
+    fn mix_only_input_cannot_satisfy_credit_or_extend_collection() {
+        use clathrate_core::EntropyAccumulator;
+
+        let mut supplemental = TestSeed {
+            byte: 7,
+            credit: u64::MAX,
+            reads: 0,
+            fail: false,
+        };
+        let mut out = [0; 64];
+        let mut mixed = MixOnly {
+            source: &mut supplemental,
+            failed: false,
+        };
+        assert_eq!(
+            EntropyAccumulator::collect_conditioned_seed(
+                &mut [&mut mixed],
+                1,
+                QuorumPolicy::default(),
+                b"test",
+                &mut out,
+            ),
+            Err(HealthError::InsufficientEntropy {
+                collected_mbit: 0,
+                required_mbit: 1,
+            }),
+        );
+        assert_eq!(supplemental.reads, 1);
+        assert_eq!(out, [0; 64]);
+    }
+
+    #[test]
+    fn healthy_supplement_changes_seed_but_failed_supplement_is_omitted() {
+        use clathrate_core::EntropyAccumulator;
+
+        let collect = |include_optional, fail| {
+            let mut os = TestSeed {
+                byte: 1,
+                credit: 480_000,
+                reads: 0,
+                fail: false,
+            };
+            let mut supplemental = TestSeed {
+                byte: 2,
+                credit: 480_000,
+                reads: 0,
+                fail,
+            };
+            let mut mixed = MixOnly {
+                source: &mut supplemental,
+                failed: false,
+            };
+            let mut out = [0; 64];
+            let mut sources: [&mut dyn SeedSource; 2] = [&mut os, &mut mixed];
+            assert_eq!(
+                EntropyAccumulator::collect_conditioned_seed(
+                    &mut sources[..1 + usize::from(include_optional)],
+                    480_000,
+                    QuorumPolicy::default(),
+                    b"test",
+                    &mut out,
+                ),
+                Ok(480_000),
+            );
+            out
+        };
+        assert_ne!(collect(true, false), collect(false, false));
+        assert_eq!(collect(true, true), collect(false, false));
+    }
+
+    #[test]
+    fn os_credit_only_rejects_strict_hybrid_and_seeds_on_first_use() {
+        assert!(matches!(
+            ClathrateRbg256::new_lazy_os_credit_only(ClathrateRbgConfig::strict_hybrid()),
+            Err(ClathrateRbgError::Health(HealthError::InvalidConfig(_)))
+        ));
+        let mut rng =
+            ClathrateRbg256::new_lazy_os_credit_only(ClathrateRbgConfig::default()).unwrap();
+        assert_eq!(rng.reseed_count(), 0);
+        rng.generate(&mut [0; 32], &[]).unwrap();
+        assert_eq!(rng.reseed_count(), 1);
+        rng.reseed_with_alpha(&[]).unwrap();
+        assert_eq!(rng.reseed_count(), 2);
+    }
 
     #[test]
     #[cfg(not(miri))]
